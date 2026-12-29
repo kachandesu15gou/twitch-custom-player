@@ -1,68 +1,106 @@
-(() => {
-  "use strict";
+const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
 
-  const player = document.getElementById("twitch-player");
-  const chat = document.getElementById("twitch-chat");
-  const input = document.getElementById("channel-input");
-  const status = document.getElementById("status");
-  const placeholder = document.getElementById("placeholder");
-  const chatPlaceholder = document.getElementById("chat-placeholder");
-  const rotateButton = document.getElementById("rotate-button");
-  const exitButton = document.getElementById("exit-landscape");
-  const loadButton = document.getElementById("load-button");
+const form = document.getElementById("channel-form");
+const input = document.getElementById("channel-input");
+const statusMsg = document.getElementById("status-msg");
 
-  function currentHost() {
-    // GitHub Pagesなど、実際に開いているサイトのホスト名をTwitchへ渡します。
-    return window.location.hostname;
+const playerWrap = document.getElementById("player-wrap") || document.querySelector(".player-wrap");
+const playerBox = document.getElementById("twitch-player");
+const playerPlaceholder = document.getElementById("player-placeholder");
+
+const chatFrame = document.getElementById("twitch-chat");
+const chatPlaceholder = document.getElementById("chat-placeholder");
+
+const enterLandscapeBtn = document.getElementById("enter-landscape-btn");
+const exitLandscapeBtn = document.getElementById("exit-landscape-btn");
+const landscapeOverlay = document.getElementById("landscape-overlay");
+const landscapeSlot = document.getElementById("landscape-player-slot");
+
+let twitchPlayer = null;
+let currentChannel = "";
+
+function normalizeChannel(raw) {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?twitch\.tv\//, "")
+    .replace(/[/?#].*$/, "");
+}
+
+function setStatus(text) {
+  statusMsg.textContent = text;
+}
+
+function loadChannel(rawChannel) {
+  const channel = normalizeChannel(rawChannel);
+  if (!channel) {
+    setStatus("チャンネル名を入力してください。");
+    return;
   }
 
-  function loadChannel() {
-    const channel = input.value.trim().toLowerCase();
-    if (!/^[a-z0-9_]{1,25}$/.test(channel)) {
-      status.textContent = "チャンネル名を確認してください（英数字と _ のみ、1〜25文字）。";
-      return;
-    }
-    const host = currentHost();
-    if (!host || host === "localhost") {
-      status.textContent = "HTTPSで公開したページから開いてください。";
-      return;
-    }
+  currentChannel = channel;
+  input.value = channel;
 
-    const parent = encodeURIComponent(host);
-    player.src = `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&parent=${parent}&muted=false`;
-    player.hidden = false;
-    placeholder.hidden = true;
+  // 案内文を確実に非表示にする
+  playerPlaceholder.classList.add("is-hidden");
+  chatPlaceholder.classList.add("is-hidden");
 
-    chat.src = `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?parent=${parent}&darkpopout`;
-    chat.hidden = false;
-    chatPlaceholder.hidden = true;
+  // チャット更新
+  chatFrame.src = `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?parent=${encodeURIComponent(PARENT_DOMAIN)}&darkpopout`;
 
-    status.textContent = `「${channel}」を読み込みました。映像が出るまで少し待ってください。`;
+  setStatus(`「${channel}」を読み込み中...`);
+
+  if (typeof Twitch === "undefined" || !Twitch.Player) {
+    setStatus("Twitchプレイヤーの読み込みに失敗しました。再読み込みしてください。");
+    return;
   }
 
-  function enterLandscape() {
-    document.body.classList.add("landscape-mode");
-    rotateButton.innerHTML = "⤢ 縦画面に戻る";
-    rotateButton.setAttribute("aria-label", "縦画面に戻る");
-    // iOSの回転ロックを解除する機能ではなく、ページ表示をCSSで回転します。
+  if (twitchPlayer && typeof twitchPlayer.setChannel === "function") {
+    twitchPlayer.setChannel(channel);
+    twitchPlayer.play();
+    setStatus(`「${channel}」へ切り替えました。`);
+    return;
   }
 
-  function exitLandscape() {
-    document.body.classList.remove("landscape-mode");
-    rotateButton.innerHTML = "⛶ 横画面にする";
-    rotateButton.setAttribute("aria-label", "横画面にする");
-  }
-
-  loadButton.addEventListener("click", loadChannel);
-  input.addEventListener("keydown", event => {
-    if (event.key === "Enter") loadChannel();
+  playerBox.innerHTML = "";
+  twitchPlayer = new Twitch.Player("twitch-player", {
+    width: "100%",
+    height: "100%",
+    channel,
+    parent: [PARENT_DOMAIN],
+    autoplay: true,
+    muted: true
   });
-  rotateButton.addEventListener("click", () => {
-    if (document.body.classList.contains("landscape-mode")) exitLandscape();
-    else enterLandscape();
+
+  twitchPlayer.addEventListener(Twitch.Player.READY, () => {
+    setStatus(`「${channel}」再生準備OK（タップで音声ON）。`);
   });
-  exitButton.addEventListener("click", exitLandscape);
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape") exitLandscape();
+
+  twitchPlayer.addEventListener(Twitch.Player.OFFLINE, () => {
+    setStatus(`「${channel}」は現在オフラインです。`);
   });
-})();
+}
+
+function enterLandscape() {
+  if (!currentChannel) return;
+  landscapeSlot.appendChild(playerBox);
+  landscapeOverlay.hidden = false;
+  document.body.style.overflow = "hidden";
+}
+
+function exitLandscape() {
+  playerWrap.appendChild(playerBox);
+  landscapeOverlay.hidden = true;
+  document.body.style.overflow = "";
+}
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  loadChannel(input.value);
+});
+
+enterLandscapeBtn.addEventListener("click", enterLandscape);
+exitLandscapeBtn.addEventListener("click", exitLandscape);
+
+// 初回自動読み込み
+loadChannel(input.value);

@@ -1,66 +1,59 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#09090d">
-  <title>Twitch Custom Player 1号</title>
-  <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Twitch Custom Player</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><span class="brand-mark">T</span><span>TCP <small>TWITCH CUSTOM PLAYER</small></span></div>
-    <span class="version">1号 / TEST</span>
-  </header>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">TCP 1号</div>
+      <form id="channel-form" class="channel-form">
+        <input
+          id="channel-input"
+          type="text"
+          value="batora324"
+          placeholder="チャンネル名を入力"
+          autocomplete="off"
+          autocapitalize="none"
+          required
+        />
+        <button type="submit">再生</button>
+      </form>
+      <button id="enter-landscape-btn" type="button" class="ghost-btn">横画面にする</button>
+    </header>
 
-  <main id="app">
-    <section class="watch-area">
-      <div class="video-frame">
-        <div id="player-container" class="player-container">
-          <div class="placeholder" id="placeholder">
-            <strong>Twitch配信を表示します</strong>
-            <span>下の入力欄にチャンネル名を入れてください</span>
-          </div>
-          <iframe id="twitch-player" title="Twitch配信プレイヤー"
-            allow="autoplay; fullscreen; picture-in-picture"
-            allowfullscreen
-            referrerpolicy="origin"
-            hidden></iframe>
+    <main class="main-layout">
+      <section class="player-wrap">
+        <div id="player-placeholder" class="placeholder">
+          チャンネル名を入力して「再生」を押してください。
         </div>
-      </div>
-      <div class="video-controls">
-        <button id="rotate-button" class="primary-button" type="button">
-          <span aria-hidden="true">⛶</span> 横画面にする
-        </button>
-      </div>
-    </section>
+        <div id="twitch-player" class="player-box"></div>
+      </section>
 
-    <section class="channel-panel">
-      <label for="channel-input">Twitchチャンネル</label>
-      <div class="channel-entry">
-        <input id="channel-input" type="text" inputmode="text" autocomplete="off"
-          autocapitalize="none" spellcheck="false" placeholder="例：shroud">
-        <button id="load-button" type="button">再生</button>
-      </div>
-      <p id="status" class="status" role="status">チャンネル名を入力して「再生」を押してください。</p>
-    </section>
+      <section class="chat-wrap">
+        <div id="chat-placeholder" class="placeholder">
+          チャンネルを読み込むと、ここにチャットが表示されます。
+        </div>
+        <iframe id="twitch-chat" class="chat-frame" title="Twitch Chat"></iframe>
+      </section>
+    </main>
 
-    <section class="chat-panel">
-      <div class="chat-heading"><strong>チャット</strong><span>配信者のチャット</span></div>
-      <div id="chat-placeholder" class="chat-placeholder">
-        チャンネルを読み込むと、ここにTwitchチャットが表示されます。
-      </div>
-      <iframe id="twitch-chat" title="Twitchチャット" hidden
-        referrerpolicy="origin"></iframe>
-    </section>
-  </main>
-
-  <div id="landscape-hint" class="landscape-hint" aria-live="polite">
-    <span>横画面表示中</span>
-    <button id="exit-landscape" type="button">縦画面に戻る</button>
+    <p id="status-msg" class="status-msg">待機中</p>
   </div>
 
-  <footer class="footer">Twitch公式埋め込みプレイヤーを使用しています。</footer>
+  <div id="landscape-overlay" class="landscape-overlay" hidden>
+    <div id="landscape-stage" class="landscape-stage">
+      <div id="landscape-player-slot" class="landscape-player-slot"></div>
+      <div class="landscape-hud">
+        <button id="exit-landscape-btn" type="button" class="exit-btn">縦画面に戻る</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://player.twitch.tv/js/embed/v1.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
