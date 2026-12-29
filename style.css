@@ -48,7 +48,7 @@ body {
 .channel-form {
   display: flex;
   gap: 6px;
-  flex: 1 1 200px;
+  flex: 1 1 180px;
 }
 
 .channel-form input {
@@ -139,11 +139,11 @@ button {
   border-top: 1px solid var(--border);
 }
 
-/* 疑似横画面オーバーレイ（重なり・二重ボタンを防止） */
+/* 疑似横画面オーバーレイ（ノッチ側に寄せた配置） */
 .landscape-overlay {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: 9000;
   background: #000;
 }
 
@@ -151,22 +151,24 @@ button {
   position: absolute;
   top: 50%;
   left: 50%;
-  /* 縦画面の短辺・長辺を入れ替えて回転 */
   width: 100dvh;
   height: 100vw;
   transform: translate(-50%, -50%) rotate(90deg);
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0 28px;
+  justify-content: flex-start;
+  padding: 0 0 0 8px;
   background: #000;
 }
 
 .landscape-player-slot {
-  width: 100%;
-  max-width: calc((100vw) * 16 / 9);
+  position: relative;
+  height: 100%;
+  width: auto;
+  max-width: 100%;
   aspect-ratio: 16 / 9;
   background: #000;
+  overflow: hidden;
 }
 
 .landscape-player-slot .player-box,
@@ -175,14 +177,126 @@ button {
   height: 100% !important;
 }
 
-.landscape-hud {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  z-index: 10000;
+/* 弾幕レイヤー */
+.danmaku-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
 }
 
-.exit-btn {
-  background: rgba(24, 24, 27, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+.danmaku-item {
+  position: absolute;
+  left: 100%;
+  white-space: nowrap;
+  font-weight: 700;
+  color: #fff;
+  text-shadow:
+    -1px -1px 2px #000,
+     1px -1px 2px #000,
+    -1px  1px 2px #000,
+     1px  1px 2px #000;
+  will-change: transform;
+  animation-name: danmaku-scroll;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes danmaku-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(var(--move-distance, -1500px));
+  }
+}
+
+.landscape-hud {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 9500;
+  display: flex;
+  gap: 8px;
+}
+
+.hud-btn {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  background: rgba(24, 24, 27, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* 設定モーダル */
+.settings-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.settings-modal[hidden] {
+  display: none;
+}
+
+.settings-card {
+  width: 100%;
+  max-width: 380px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-header h2 {
+  font-size: 1rem;
+}
+
+.setting-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.setting-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.setting-col textarea {
+  width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+}
+
+.setting-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.setting-note {
+  font-size: 0.75rem;
+  color: var(--muted);
 }
