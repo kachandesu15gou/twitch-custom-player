@@ -31,26 +31,35 @@ const optSpeed = document.getElementById("opt-speed");
 const optSize = document.getElementById("opt-size");
 const optOpacity = document.getElementById("opt-opacity");
 const optLines = document.getElementById("opt-lines");
+const optMaxChars = document.getElementById("opt-max-chars");
+const optThirdParty = document.getElementById("opt-third-party");
 const optNg = document.getElementById("opt-ng");
 
 const valSpeed = document.getElementById("val-speed");
 const valSize = document.getElementById("val-size");
 const valOpacity = document.getElementById("val-opacity");
 const valLines = document.getElementById("val-lines");
+const valMaxChars = document.getElementById("val-max-chars");
 
 let twitchPlayer = null;
 let currentChannel = "";
+let currentRoomId = "";
 let isLandscape = false;
 let ircSocket = null;
 let laneIndex = 0;
 
-/* 写真の基本設定をデフォルトに反映 */
+/* 外部スタンプ辞書（name -> url） */
+let thirdPartyEmotes = new Map();
+let thirdPartyLoadedRoomId = "";
+
 const defaultSettings = {
   enabled: true,
   speed: 7,
   size: 24,
   opacity: 60,
   lines: 10,
+  maxChars: 0,
+  thirdPartyEmotes: true,
   ngWords: ""
 };
 
@@ -73,6 +82,8 @@ function saveSettings() {
     size: Number(optSize.value),
     opacity: Number(optOpacity.value),
     lines: Number(optLines.value),
+    maxChars: Number(optMaxChars.value),
+    thirdPartyEmotes: optThirdParty.checked,
     ngWords: optNg.value.trim()
   };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
@@ -88,12 +99,15 @@ function syncSettingsUI() {
   optSize.value = settings.size;
   optOpacity.value = settings.opacity;
   optLines.value = settings.lines;
+  optMaxChars.value = settings.maxChars;
+  optThirdParty.checked = settings.thirdPartyEmotes;
   optNg.value = settings.ngWords;
 
   valSpeed.textContent = settings.speed;
   valSize.textContent = settings.size;
   valOpacity.textContent = settings.opacity;
   valLines.textContent = settings.lines;
+  valMaxChars.textContent = settings.maxChars;
 
   landscapeDanmakuToggle.textContent = settings.enabled ? "弾幕: ON" : "弾幕: OFF";
 }
@@ -115,6 +129,12 @@ function loadChannel(rawChannel) {
   if (!channel) {
     setStatus("チャンネル名を入力してください。");
     return;
+  }
+
+  if (channel !== currentChannel) {
+    currentRoomId = "";
+    thirdPartyLoadedRoomId = "";
+    thirdPartyEmotes = new Map();
   }
 
   currentChannel = channel;
@@ -160,14 +180,102 @@ function loadChannel(rawChannel) {
   }
 }
 
+/* 7TV / BTTV / FFZ 外部スタンプ読み込み */
+async function loadThirdPartyEmotes(roomId) {
+  if (!roomId || thirdPartyLoadedRoomId === roomId) return;
+  thirdPartyLoadedRoomId = roomId;
+
+  const map = new Map();
+  const fetchSafe = async (url) => {
+    try {
+      const res = await fetch(url, { cache: "force-cache" });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  };
+
+  // 7TV（グローバル + チャンネル）
+  const [stvGlobal, stvUser] = await Promise.all([
+    fetchSafe("https://7tv.io/v3/emote-sets/global"),
+    fetchSafe(`https://7tv.io/v3/users/twitch/${encodeURIComponent(roomId)}`)
+  ]);
+
+  const add7tvSet = (emotesArr) => {
+    if (!Array.isArray(emotesArr)) return;
+    for (const em of emotesArr) {
+      const name = em?.name;
+      const host = em?.data?.host;
+      if (!name || !host?.url) continue;
+      const files = Array.isArray(host.files) ? host.files : [];
+      const picked =
+        files.find((f) => f.name === "2x.webp") ||
+        files.find((f) => f.name === "2x.gif") ||
+        files.find((f) => f.name === "2x.avif") ||
+        files.find((f) => f.name === "1x.webp") ||
+        files[0];
+      if (picked?.name) {
+        map.set(name, `https:${host.url}/${picked.name}`);
+      }
+    }
+  };
+  add7tvSet(stvGlobal?.emotes);
+  add7tvSet(stvUser?.emote_set?.emotes);
+
+  // BTTV（グローバル + チャンネル）
+  const [bttvGlobal, bttvUser] = await Promise.all([
+    fetchSafe("https://api.betterttv.net/3/cached/emotes/global"),
+    fetchSafe(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(roomId)}`)
+  ]);
+
+  const addBttvList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const em of list) {
+      if (em?.code && em?.id) {
+        map.set(em.code, `https://cdn.betterttv.net/emote/${encodeURIComponent(em.id)}/2x`);
+      }
+    }
+  };
+  addBttvList(bttvGlobal);
+  addBttvList(bttvUser?.channelEmotes);
+  addBttvList(bttvUser?.sharedEmotes);
+
+  // FFZ（チャンネル）
+  const ffzRoom = await fetchSafe(`https://api.frankerfacez.com/v1/room/id/${encodeURIComponent(roomId)}`);
+  const sets = ffzRoom?.sets;
+  if (sets && typeof sets === "object") {
+    for (const setObj of Object.values(sets)) {
+      const emoticons = setObj?.emoticons;
+      if (!Array.isArray(emoticons)) continue;
+      for (const em of emoticons) {
+        const urls = em?.urls;
+        const url = urls?.["2"] || urls?.["1"] || urls?.["4"];
+        if (em?.name && url) {
+          map.set(em.name, url.startsWith("http") ? url : `https:${url}`);
+        }
+      }
+    }
+  }
+
+  thirdPartyEmotes = map;
+}
+
+/* IRCタグ抽出 */
+function parseTagValue(tagsStr, key) {
+  if (!tagsStr) return "";
+  const re = new RegExp(`(?:^|;)${key}=([^;]*)`);
+  const m = tagsStr.match(re);
+  return m ? m[1] : "";
+}
+
 /* Twitch IRCの emotes タグ解析 */
 function parseEmotesTag(tagsStr) {
-  if (!tagsStr) return [];
-  const match = tagsStr.match(/(?:^|;)emotes=([^;]+)/);
-  if (!match || !match[1]) return [];
+  const raw = parseTagValue(tagsStr, "emotes");
+  if (!raw) return [];
 
   const list = [];
-  const parts = match[1].split("/");
+  const parts = raw.split("/");
   for (const part of parts) {
     const [emoteId, rangesStr] = part.split(":");
     if (!emoteId || !rangesStr) continue;
@@ -185,11 +293,37 @@ function parseEmotesTag(tagsStr) {
   return list;
 }
 
-/* 弾幕DOM構築（テキスト＋Twitch公式スタンプ画像） */
+/* 弾幕DOM構築（Twitch公式スタンプ + 7TV/BTTV/FFZ + テキスト） */
 function buildDanmakuContent(text, emotes) {
   const frag = document.createDocumentFragment();
+  const emoteHeight = Math.round(settings.size * 1.15);
+
+  const appendTextWithThirdParty = (chunk) => {
+    if (!chunk) return;
+    if (!settings.thirdPartyEmotes || thirdPartyEmotes.size === 0) {
+      frag.appendChild(document.createTextNode(chunk));
+      return;
+    }
+    const tokens = chunk.split(/(\s+)/);
+    for (const tok of tokens) {
+      if (!tok) continue;
+      const url = thirdPartyEmotes.get(tok);
+      if (url) {
+        const img = document.createElement("img");
+        img.className = "danmaku-emote";
+        img.src = url;
+        img.alt = tok;
+        img.decoding = "async";
+        img.style.height = `${emoteHeight}px`;
+        frag.appendChild(img);
+      } else {
+        frag.appendChild(document.createTextNode(tok));
+      }
+    }
+  };
+
   if (!emotes || emotes.length === 0) {
-    frag.appendChild(document.createTextNode(text));
+    appendTextWithThirdParty(text);
     return frag;
   }
 
@@ -197,25 +331,32 @@ function buildDanmakuContent(text, emotes) {
   for (const em of emotes) {
     if (em.start < cursor) continue;
     if (em.start > cursor) {
-      frag.appendChild(document.createTextNode(text.slice(cursor, em.start)));
+      appendTextWithThirdParty(text.slice(cursor, em.start));
     }
     const img = document.createElement("img");
     img.className = "danmaku-emote";
     img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
     img.alt = text.slice(em.start, em.end + 1);
     img.decoding = "async";
-    img.style.height = `${Math.round(settings.size * 1.15)}px`;
+    img.style.height = `${emoteHeight}px`;
     frag.appendChild(img);
     cursor = em.end + 1;
   }
 
   if (cursor < text.length) {
-    frag.appendChild(document.createTextNode(text.slice(cursor)));
+    appendTextWithThirdParty(text.slice(cursor));
   }
   return frag;
 }
 
-/* 弾幕表示 */
+/* 文字数制限・NGワード判定 */
+function isOverMaxChars(text) {
+  const limit = Number(settings.maxChars) || 0;
+  if (limit <= 0) return false;
+  // サロゲートペア（絵文字など）を考慮して文字数を数える
+  return Array.from(text).length > limit;
+}
+
 function isBlockedByNG(text) {
   if (!settings.ngWords) return false;
   const words = settings.ngWords
@@ -226,9 +367,11 @@ function isBlockedByNG(text) {
   return words.some((w) => lower.includes(w));
 }
 
-function spawnDanmaku(text, emotes = []) {
+function spawnDanmaku(text, emotes = [], { bypassLimit = false } = {}) {
   if (!isLandscape || !settings.enabled) return;
-  if (!text || isBlockedByNG(text)) return;
+  if (!text) return;
+  if (!bypassLimit && isOverMaxChars(text)) return;
+  if (!bypassLimit && isBlockedByNG(text)) return;
 
   const el = document.createElement("div");
   el.className = "danmaku-item";
@@ -299,6 +442,12 @@ function connectIRC(channel, { showStatus = true } = {}) {
             rest = rest.slice(spaceIdx + 1);
           }
         }
+        const roomId = parseTagValue(tagsStr, "room-id");
+        if (roomId && roomId !== currentRoomId) {
+          currentRoomId = roomId;
+          loadThirdPartyEmotes(roomId);
+        }
+
         const idx = rest.indexOf(" PRIVMSG #");
         if (idx === -1) continue;
         const after = rest.slice(idx);
@@ -377,7 +526,7 @@ landscapeDanmakuToggle.addEventListener("click", () => {
   } else {
     if (isLandscape && currentChannel) {
       connectIRC(currentChannel);
-      spawnDanmaku("弾幕ON（チャット接続中）");
+      spawnDanmaku("弾幕ON（チャット接続中）", [], { bypassLimit: true });
     } else {
       setStatus("弾幕をONにしました");
     }
@@ -399,15 +548,16 @@ testDanmakuBtn.addEventListener("click", () => {
     alert("横画面モードにすると弾幕が流れます！");
     return;
   }
-  spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }]);
+  spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
 });
 
-[optSpeed, optSize, optOpacity, optLines].forEach((el) => {
+[optSpeed, optSize, optOpacity, optLines, optMaxChars].forEach((el) => {
   el.addEventListener("input", () => {
     valSpeed.textContent = optSpeed.value;
     valSize.textContent = optSize.value;
     valOpacity.textContent = optOpacity.value;
     valLines.textContent = optLines.value;
+    valMaxChars.textContent = optMaxChars.value;
   });
 });
 

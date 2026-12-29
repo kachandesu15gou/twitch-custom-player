@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v3.2</div>
+      <div class="brand">TCP v3.3</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -95,6 +95,16 @@
           <input id="opt-lines" type="range" min="3" max="15" step="1" value="10" />
         </div>
 
+        <div class="setting-row">
+          <label for="opt-max-chars">最大文字数（0=無制限、超えたら流さない）: <span id="val-max-chars">0</span>文字</label>
+          <input id="opt-max-chars" type="range" min="0" max="120" step="5" value="0" />
+        </div>
+
+        <div class="setting-row-inline">
+          <label for="opt-third-party">外部スタンプ対応（7TV / BTTV / FFZ）</label>
+          <input id="opt-third-party" type="checkbox" checked />
+        </div>
+
         <div class="setting-col">
           <label for="opt-ng">NGワード（カンマ「,」区切り）</label>
           <textarea id="opt-ng" rows="2" placeholder="例: スパム, 荒らし"></textarea>
@@ -105,7 +115,7 @@
           <button id="save-settings-btn" type="button">保存</button>
         </div>
         <p class="setting-note">
-          ※横画面モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。Twitch公式スタンプにも対応しています。
+          ※横画面モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。Twitch公式スタンプ＋7TV/BTTV/FFZに対応しています。
         </p>
       </div>
     </div>
