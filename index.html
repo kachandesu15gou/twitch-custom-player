@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v3</div>
+      <div class="brand">TCP v3.2</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -69,43 +69,45 @@
         <button id="close-settings-btn" type="button" class="ghost-btn">閉じる</button>
       </div>
 
-      <div class="setting-row">
-        <label for="opt-enabled">弾幕を表示する</label>
-        <input id="opt-enabled" type="checkbox" checked />
-      </div>
+      <div class="setting-body">
+        <div class="setting-row-inline">
+          <label for="opt-enabled">弾幕を表示する</label>
+          <input id="opt-enabled" type="checkbox" checked />
+        </div>
 
-      <div class="setting-row">
-        <label for="opt-speed">流れる速度（秒: 小さいほど速い）: <span id="val-speed">7</span>秒</label>
-        <input id="opt-speed" type="range" min="3" max="15" step="1" value="7" />
-      </div>
+        <div class="setting-row">
+          <label for="opt-speed">流れる速度（秒: 小さいほど速い）: <span id="val-speed">7</span>秒</label>
+          <input id="opt-speed" type="range" min="3" max="15" step="1" value="7" />
+        </div>
 
-      <div class="setting-row">
-        <label for="opt-size">文字サイズ: <span id="val-size">22</span>px</label>
-        <input id="opt-size" type="range" min="14" max="38" step="1" value="22" />
-      </div>
+        <div class="setting-row">
+          <label for="opt-size">文字サイズ: <span id="val-size">24</span>px</label>
+          <input id="opt-size" type="range" min="14" max="38" step="1" value="24" />
+        </div>
 
-      <div class="setting-row">
-        <label for="opt-opacity">透明度: <span id="val-opacity">90</span>%</label>
-        <input id="opt-opacity" type="range" min="20" max="100" step="5" value="90" />
-      </div>
+        <div class="setting-row">
+          <label for="opt-opacity">透明度: <span id="val-opacity">60</span>%</label>
+          <input id="opt-opacity" type="range" min="20" max="100" step="5" value="60" />
+        </div>
 
-      <div class="setting-row">
-        <label for="opt-lines">最大レーン数（行数）: <span id="val-lines">10</span>行</label>
-        <input id="opt-lines" type="range" min="3" max="15" step="1" value="10" />
-      </div>
+        <div class="setting-row">
+          <label for="opt-lines">最大レーン数（行数）: <span id="val-lines">10</span>行</label>
+          <input id="opt-lines" type="range" min="3" max="15" step="1" value="10" />
+        </div>
 
-      <div class="setting-col">
-        <label for="opt-ng">NGワード（カンマ「,」区切り）</label>
-        <textarea id="opt-ng" rows="2" placeholder="例: スパム, 荒らし"></textarea>
-      </div>
+        <div class="setting-col">
+          <label for="opt-ng">NGワード（カンマ「,」区切り）</label>
+          <textarea id="opt-ng" rows="2" placeholder="例: スパム, 荒らし"></textarea>
+        </div>
 
-      <div class="setting-actions">
-        <button id="test-danmaku-btn" type="button" class="ghost-btn">テスト弾幕を流す</button>
-        <button id="save-settings-btn" type="button">保存</button>
+        <div class="setting-actions">
+          <button id="test-danmaku-btn" type="button" class="ghost-btn">テスト弾幕を流す</button>
+          <button id="save-settings-btn" type="button">保存</button>
+        </div>
+        <p class="setting-note">
+          ※横画面モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。Twitch公式スタンプにも対応しています。
+        </p>
       </div>
-      <p class="setting-note">
-        ※横画面モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。
-      </p>
     </div>
   </div>
 

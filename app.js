@@ -1,5 +1,5 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v1";
+const STORAGE_KEY = "tcp_danmaku_settings_v2";
 
 const form = document.getElementById("channel-form");
 const input = document.getElementById("channel-input");
@@ -44,11 +44,12 @@ let isLandscape = false;
 let ircSocket = null;
 let laneIndex = 0;
 
+/* 写真の基本設定をデフォルトに反映 */
 const defaultSettings = {
   enabled: true,
   speed: 7,
-  size: 22,
-  opacity: 90,
+  size: 24,
+  opacity: 60,
   lines: 10,
   ngWords: ""
 };
@@ -154,9 +155,64 @@ function loadChannel(rawChannel) {
     });
   }
 
-  if (isLandscape) {
+  if (isLandscape && settings.enabled) {
     connectIRC(channel);
   }
+}
+
+/* Twitch IRCの emotes タグ解析 */
+function parseEmotesTag(tagsStr) {
+  if (!tagsStr) return [];
+  const match = tagsStr.match(/(?:^|;)emotes=([^;]+)/);
+  if (!match || !match[1]) return [];
+
+  const list = [];
+  const parts = match[1].split("/");
+  for (const part of parts) {
+    const [emoteId, rangesStr] = part.split(":");
+    if (!emoteId || !rangesStr) continue;
+    const ranges = rangesStr.split(",");
+    for (const r of ranges) {
+      const [startStr, endStr] = r.split("-");
+      const start = Number(startStr);
+      const end = Number(endStr);
+      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
+        list.push({ id: emoteId, start, end });
+      }
+    }
+  }
+  list.sort((a, b) => a.start - b.start);
+  return list;
+}
+
+/* 弾幕DOM構築（テキスト＋Twitch公式スタンプ画像） */
+function buildDanmakuContent(text, emotes) {
+  const frag = document.createDocumentFragment();
+  if (!emotes || emotes.length === 0) {
+    frag.appendChild(document.createTextNode(text));
+    return frag;
+  }
+
+  let cursor = 0;
+  for (const em of emotes) {
+    if (em.start < cursor) continue;
+    if (em.start > cursor) {
+      frag.appendChild(document.createTextNode(text.slice(cursor, em.start)));
+    }
+    const img = document.createElement("img");
+    img.className = "danmaku-emote";
+    img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
+    img.alt = text.slice(em.start, em.end + 1);
+    img.decoding = "async";
+    img.style.height = `${Math.round(settings.size * 1.15)}px`;
+    frag.appendChild(img);
+    cursor = em.end + 1;
+  }
+
+  if (cursor < text.length) {
+    frag.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+  return frag;
 }
 
 /* 弾幕表示 */
@@ -170,13 +226,13 @@ function isBlockedByNG(text) {
   return words.some((w) => lower.includes(w));
 }
 
-function spawnDanmaku(text) {
+function spawnDanmaku(text, emotes = []) {
   if (!isLandscape || !settings.enabled) return;
   if (!text || isBlockedByNG(text)) return;
 
   const el = document.createElement("div");
   el.className = "danmaku-item";
-  el.textContent = text;
+  el.appendChild(buildDanmakuContent(text, emotes));
   el.style.fontSize = `${settings.size}px`;
   el.style.opacity = `${settings.opacity / 100}`;
   el.style.animationDuration = `${settings.speed}s`;
@@ -209,7 +265,7 @@ function disconnectIRC() {
   }
 }
 
-function connectIRC(channel) {
+function connectIRC(channel, { showStatus = true } = {}) {
   disconnectIRC();
   if (!channel) return;
 
@@ -222,7 +278,7 @@ function connectIRC(channel) {
     ws.send("PASS SCHMOOPIIE");
     ws.send(`NICK ${nick}`);
     ws.send(`JOIN #${channel}`);
-    setStatus(`「${channel}」横画面＋弾幕接続中`);
+    if (showStatus) setStatus(`「${channel}」横画面＋弾幕接続中`);
   });
 
   ws.addEventListener("message", (event) => {
@@ -234,12 +290,23 @@ function connectIRC(channel) {
         continue;
       }
       if (line.includes(" PRIVMSG #")) {
-        const idx = line.indexOf(" PRIVMSG #");
-        const after = line.slice(idx);
+        let tagsStr = "";
+        let rest = line;
+        if (rest.startsWith("@")) {
+          const spaceIdx = rest.indexOf(" ");
+          if (spaceIdx !== -1) {
+            tagsStr = rest.slice(1, spaceIdx);
+            rest = rest.slice(spaceIdx + 1);
+          }
+        }
+        const idx = rest.indexOf(" PRIVMSG #");
+        if (idx === -1) continue;
+        const after = rest.slice(idx);
         const msgStart = after.indexOf(" :");
         if (msgStart !== -1) {
           const msg = after.slice(msgStart + 2).trim();
-          spawnDanmaku(msg);
+          const emotes = parseEmotesTag(tagsStr);
+          spawnDanmaku(msg, emotes);
         }
       }
     }
@@ -252,18 +319,36 @@ function connectIRC(channel) {
   });
 }
 
+/* モーダル開閉（横画面時は90度回転して向きを揃える） */
+function openSettingsModal() {
+  syncSettingsUI();
+  settingsModal.classList.toggle("is-landscape", isLandscape);
+  settingsModal.hidden = false;
+}
+
+function closeSettingsModal() {
+  settingsModal.hidden = true;
+}
+
 /* 縦横切り替え */
 function enterLandscape() {
-  if (!currentChannel) return;
+  const channel = normalizeChannel(input.value) || currentChannel;
   isLandscape = true;
   landscapeSlot.insertBefore(playerBox, danmakuLayer);
   landscapeOverlay.hidden = false;
   document.body.style.overflow = "hidden";
-  connectIRC(currentChannel);
+
+  if (channel) {
+    currentChannel = channel;
+    if (settings.enabled) connectIRC(channel);
+  } else {
+    setStatus("横画面中（チャンネル未指定：弾幕テストは可能）");
+  }
 }
 
 function exitLandscape() {
   isLandscape = false;
+  settingsModal.classList.remove("is-landscape");
   playerWrap.appendChild(playerBox);
   landscapeOverlay.hidden = true;
   document.body.style.overflow = "";
@@ -284,26 +369,28 @@ landscapeDanmakuToggle.addEventListener("click", () => {
   settings.enabled = !settings.enabled;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI();
-  if (!settings.enabled) danmakuLayer.innerHTML = "";
+
+  if (!settings.enabled) {
+    danmakuLayer.innerHTML = "";
+    disconnectIRC();
+    setStatus("弾幕をOFFにしました");
+  } else {
+    if (isLandscape && currentChannel) {
+      connectIRC(currentChannel);
+      spawnDanmaku("弾幕ON（チャット接続中）");
+    } else {
+      setStatus("弾幕をONにしました");
+    }
+  }
 });
 
-openSettingsBtn.addEventListener("click", () => {
-  syncSettingsUI();
-  settingsModal.hidden = false;
-});
-
-landscapeSettingsBtn.addEventListener("click", () => {
-  syncSettingsUI();
-  settingsModal.hidden = false;
-});
-
-closeSettingsBtn.addEventListener("click", () => {
-  settingsModal.hidden = true;
-});
+openSettingsBtn.addEventListener("click", openSettingsModal);
+landscapeSettingsBtn.addEventListener("click", openSettingsModal);
+closeSettingsBtn.addEventListener("click", closeSettingsModal);
 
 saveSettingsBtn.addEventListener("click", () => {
   saveSettings();
-  settingsModal.hidden = true;
+  closeSettingsModal();
 });
 
 testDanmakuBtn.addEventListener("click", () => {
@@ -312,7 +399,7 @@ testDanmakuBtn.addEventListener("click", () => {
     alert("横画面モードにすると弾幕が流れます！");
     return;
   }
-  spawnDanmaku("テスト弾幕だよ！いい感じ！");
+  spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }]);
 });
 
 [optSpeed, optSize, optOpacity, optLines].forEach((el) => {
