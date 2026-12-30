@@ -2085,31 +2085,18 @@ function appendVodChatMessage(comment) {
   vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
 }
 
+const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
+
 async function fetchVodCommentsBestEffort(videoId) {
   vodComments = [];
   vodCommentIndex = 0;
   vodChatUnavailableReason = "";
 
   try {
-    const res = await fetch("https://gql.twitch.tv/gql", {
-      method: "POST",
-      headers: {
-        "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        operationName: "VideoCommentsByLogin",
-        variables: { videoID: String(videoId), contentOffsetSeconds: 0 },
-        extensions: {
-          persistedQuery: {
-            version: 1,
-            sha256Hash: "b70a3591ff0f4e0313d126c6a16e2d76a10a1fb5e3706670d599f1389717e44d"
-          }
-        }
-      })
-    });
+    const endpoint = `${VOD_CHAT_PROXY_URL}/?videoId=${encodeURIComponent(videoId)}&offset=0`;
+    const res = await fetch(endpoint);
     if (!res.ok) {
-      vodChatUnavailableReason = `GQL応答エラー (${res.status})`;
+      vodChatUnavailableReason = `プロキシ応答エラー (${res.status})`;
       return;
     }
     const json = await res.json();
@@ -2127,7 +2114,7 @@ async function fetchVodCommentsBestEffort(videoId) {
       })
       .filter((c) => c.text);
   } catch {
-    vodChatUnavailableReason = "ブラウザ制限（CORS等）により過去チャットを取得できませんでした";
+    vodChatUnavailableReason = "プロキシ通信に失敗しました";
   }
 }
 
