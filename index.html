@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.4</div>
+      <div class="brand">TCP v5.5</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -31,23 +31,19 @@
           チャンネル名を入力して「再生」を押してください。
         </div>
 
-        <div id="player-container" class="player-container is-native-ui">
+        <div id="player-container" class="player-container">
           <div id="twitch-player" class="player-box"></div>
 
           <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
 
-          <button id="audio-unlock-btn" type="button" class="glass-btn audio-unlock-btn" hidden>
-            🔇 音ありにする（タップ）
-          </button>
-
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 全画面切替ボタン（v5.1ベース：通常時はこれだけ右下に表示） -->
+          <!-- 通常時：右上に独立して表示（Twitch公式の右下⚙/⛶と絶対に被らない） -->
           <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
             ⛶
           </button>
 
-          <!-- 横画面モード時のみ表示する「弾」「⋯」 -->
+          <!-- 横画面モード時のみ表示する「弾」「⋯」：Twitch公式⚙/⛶のすぐ左に配置 -->
           <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
             <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
               弾
@@ -103,7 +99,7 @@
         </button>
 
         <p class="setting-note">
-          ※通常時は右下の「⛶」で横画面モードに切り替えられます。「弾」「⋯」は横画面モード時のみ、Twitch公式UIの左隣に表示されます。
+          ※通常時は右上の「⛶」で横画面モードへ。「弾」「⋯」は横画面モード時のみ、Twitch公式UIの左隣に表示されます。
         </p>
       </div>
 

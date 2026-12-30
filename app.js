@@ -12,7 +12,6 @@ const playerBox = document.getElementById("twitch-player");
 const playerPlaceholder = document.getElementById("player-placeholder");
 const danmakuLayer = document.getElementById("danmaku-layer");
 const statsOverlay = document.getElementById("stats-overlay");
-const audioUnlockBtn = document.getElementById("audio-unlock-btn");
 
 const chatFrame = document.getElementById("twitch-chat");
 const chatPlaceholder = document.getElementById("chat-placeholder");
@@ -20,7 +19,7 @@ const chatPlaceholder = document.getElementById("chat-placeholder");
 const landscapeOverlay = document.getElementById("landscape-overlay");
 const landscapeSlot = document.getElementById("landscape-player-slot");
 
-/* 全画面ボタン（v5.1ベース）＋横画面時のみ表示の「弾」「⋯」 */
+/* 全画面ボタン（右上・公式と非重複）＋横画面時のみ表示の「弾」「⋯」 */
 const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
 const nativeAddonBar = document.getElementById("native-addon-bar");
 const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
@@ -334,6 +333,7 @@ function startStatsLoop() {
 
 /* 横画面モード時のみ「弾」「⋯」を表示＆自動収納 */
 function syncAddonVisibility() {
+  playerContainer.classList.toggle("is-landscape", isLandscape);
   nativeAddonBar.hidden = !isLandscape;
   if (!isLandscape) {
     clearTimeout(addonAutoHideTimer);
@@ -352,37 +352,14 @@ function showOverlayControls(autoHide = true) {
   }
 
   clearTimeout(addonAutoHideTimer);
-  if (autoHide) {
+  if (autoHide && isLandscape) {
     addonAutoHideTimer = setTimeout(() => {
-      if (settingsModal.hidden) {
-        if (isLandscape) {
-          nativeAddonBar.classList.add("is-hidden");
-          hudFullscreenBtn.classList.add("is-hidden");
-        }
+      if (settingsModal.hidden && isLandscape) {
+        nativeAddonBar.classList.add("is-hidden");
+        hudFullscreenBtn.classList.add("is-hidden");
       }
     }, 3200);
   }
-}
-
-function isPlayerMuted() {
-  if (!twitchPlayer || !playerReady) return false;
-  try {
-    if (typeof twitchPlayer.getMuted === "function") {
-      return Boolean(twitchPlayer.getMuted());
-    }
-  } catch {}
-  return false;
-}
-
-function tryUnmute() {
-  if (!twitchPlayer || !playerReady) return;
-  try {
-    if (typeof twitchPlayer.setMuted === "function") twitchPlayer.setMuted(false);
-    if (typeof twitchPlayer.setVolume === "function") twitchPlayer.setVolume(1);
-  } catch {}
-  setTimeout(() => {
-    audioUnlockBtn.hidden = !isPlayerMuted();
-  }, 300);
 }
 
 function waitForTwitchSdk(timeoutMs = 6000) {
@@ -433,7 +410,6 @@ function createTwitchPlayerInstance(channel) {
     try {
       twitchPlayer.play();
     } catch {}
-    tryUnmute();
     if (pendingChannel && pendingChannel !== channel) {
       const next = pendingChannel;
       pendingChannel = "";
@@ -443,14 +419,13 @@ function createTwitchPlayerInstance(channel) {
     }
     refreshQualitySummary();
     updateStatsOverlay();
-    showOverlayControls(true);
+    showOverlayControls(isLandscape);
     setStatus(`「${currentChannel}」再生準備OK`);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
     playerReady = true;
-    audioUnlockBtn.hidden = !isPlayerMuted();
-    showOverlayControls(true);
+    showOverlayControls(isLandscape);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PAUSE, () => {
@@ -496,7 +471,6 @@ async function loadChannel(rawChannel) {
     try {
       twitchPlayer.setChannel(channel);
       twitchPlayer.play();
-      tryUnmute();
       setStatus(`「${channel}」へ切り替えました。`);
     } catch {
       createTwitchPlayerInstance(channel);
@@ -508,7 +482,7 @@ async function loadChannel(rawChannel) {
     createTwitchPlayerInstance(channel);
   }
 
-  showOverlayControls(true);
+  showOverlayControls(isLandscape);
 
   if (isLandscape && settings.enabled) {
     connectIRC(channel);
@@ -901,7 +875,7 @@ function openSettingsModal(initialView = "main") {
 
 function closeSettingsModal() {
   settingsModal.hidden = true;
-  showOverlayControls(true);
+  showOverlayControls(isLandscape);
 }
 
 function syncOrientationMode() {
@@ -972,7 +946,7 @@ document.addEventListener("touchstart", (e) => {
   if (!isEditableTarget(e.target)) {
     window.getSelection?.()?.removeAllRanges?.();
   }
-  if (e.target.closest("#player-container, #landscape-overlay")) {
+  if (isLandscape && e.target.closest("#player-container, #landscape-overlay")) {
     showOverlayControls(true);
   }
 }, { passive: true });
@@ -981,15 +955,6 @@ document.addEventListener("touchstart", (e) => {
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   loadChannel(input.value);
-});
-
-audioUnlockBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  tryUnmute();
-  try {
-    twitchPlayer?.play?.();
-  } catch {}
-  setStatus("音ありを試行しました");
 });
 
 hudFullscreenBtn.addEventListener("click", (e) => {
@@ -1043,7 +1008,7 @@ saveSettingsBtn.addEventListener("click", () => {
 testDanmakuBtn.addEventListener("click", () => {
   saveSettings();
   if (!isLandscape) {
-    alert("全画面（右下の⛶）にすると弾幕が流れます！");
+    alert("全画面（右上の⛶）にすると弾幕が流れます！");
     return;
   }
   spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
