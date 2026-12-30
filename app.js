@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.6.1";
+const APP_VERSION = "v9.6.2";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -226,8 +226,15 @@ const channelPanelVideos = document.getElementById("channel-panel-videos");
 const channelPanelClips = document.getElementById("channel-panel-clips");
 const channelVideosList = document.getElementById("channel-videos-list");
 const channelVideosEmpty = document.getElementById("channel-videos-empty");
+const channelVideosMoreBtn = document.getElementById("channel-videos-more-btn");
 const channelClipsList = document.getElementById("channel-clips-list");
 const channelClipsEmpty = document.getElementById("channel-clips-empty");
+const channelClipsMoreBtn = document.getElementById("channel-clips-more-btn");
+
+let activeChannelVideosCursor = null;
+let activeChannelClipsCursor = null;
+let isLoadingMoreVideos = false;
+let isLoadingMoreClips = false;
 
 let lastPageBeforeChannel = "home";
 let activeChannelLogin = "";
@@ -1532,6 +1539,10 @@ async function openChannelPage(loginRaw, hint = {}) {
   if (channelClipsList) channelClipsList.innerHTML = "";
   if (channelVideosEmpty) channelVideosEmpty.hidden = true;
   if (channelClipsEmpty) channelClipsEmpty.hidden = true;
+  if (channelVideosMoreBtn) { channelVideosMoreBtn.hidden = true; channelVideosMoreBtn.disabled = false; channelVideosMoreBtn.textContent = "もっと見る"; }
+  if (channelClipsMoreBtn) { channelClipsMoreBtn.hidden = true; channelClipsMoreBtn.disabled = false; channelClipsMoreBtn.textContent = "もっと見る"; }
+  activeChannelVideosCursor = null;
+  activeChannelClipsCursor = null;
   syncChannelFavButton();
 
   if (hint.thumbnail) {
@@ -1568,8 +1579,8 @@ async function openChannelPage(loginRaw, hint = {}) {
   const [folRes, streamRes, vidRes, clipRes] = await Promise.all([
     twitchApiFetch(`channels/followers?broadcaster_id=${encodeURIComponent(user.id)}&first=1`),
     twitchApiFetch(`streams?user_id=${encodeURIComponent(user.id)}`),
-    twitchApiFetch(`videos?user_id=${encodeURIComponent(user.id)}&type=archive&first=18`),
-    twitchApiFetch(`clips?broadcaster_id=${encodeURIComponent(user.id)}&first=18`)
+    twitchApiFetch(`videos?user_id=${encodeURIComponent(user.id)}&type=archive&first=20`),
+    twitchApiFetch(`clips?broadcaster_id=${encodeURIComponent(user.id)}&first=20`)
   ]);
 
   const totalFollowers = folRes?.total;
@@ -1640,11 +1651,7 @@ async function openChannelPage(loginRaw, hint = {}) {
     return card;
   }
 
-  if (channelVideosEmpty) channelVideosEmpty.hidden = videos.length > 0;
-  videos.forEach((v) => channelVideosList.appendChild(createVideoCardEl(v)));
-
-  if (channelClipsEmpty) channelClipsEmpty.hidden = clips.length > 0;
-  clips.forEach((c) => {
+  function createClipCardEl(c) {
     const card = document.createElement("button");
     card.type = "button";
     card.className = "media-card";
@@ -1655,8 +1662,56 @@ async function openChannelPage(loginRaw, hint = {}) {
     card.addEventListener("click", () => {
       if (c.url) window.open(c.url, "_blank", "noopener,noreferrer");
     });
-    channelClipsList.appendChild(card);
-  });
+    return card;
+  }
+
+  if (channelVideosEmpty) channelVideosEmpty.hidden = videos.length > 0;
+  videos.forEach((v) => channelVideosList.appendChild(createVideoCardEl(v)));
+  activeChannelVideosCursor = vidRes?.pagination?.cursor || null;
+  if (channelVideosMoreBtn) {
+    channelVideosMoreBtn.hidden = !activeChannelVideosCursor;
+    channelVideosMoreBtn.onclick = async () => {
+      if (!activeChannelVideosCursor || isLoadingMoreVideos || !activeChannelInfo) return;
+      isLoadingMoreVideos = true;
+      channelVideosMoreBtn.disabled = true;
+      channelVideosMoreBtn.textContent = "読み込み中...";
+      try {
+        const res = await twitchApiFetch(`videos?user_id=${encodeURIComponent(activeChannelInfo.id)}&type=archive&first=20&after=${encodeURIComponent(activeChannelVideosCursor)}`);
+        const more = res?.data || [];
+        more.forEach((v) => channelVideosList.appendChild(createVideoCardEl(v)));
+        activeChannelVideosCursor = res?.pagination?.cursor || null;
+        channelVideosMoreBtn.hidden = !activeChannelVideosCursor;
+      } finally {
+        isLoadingMoreVideos = false;
+        channelVideosMoreBtn.disabled = false;
+        channelVideosMoreBtn.textContent = "もっと見る";
+      }
+    };
+  }
+
+  if (channelClipsEmpty) channelClipsEmpty.hidden = clips.length > 0;
+  clips.forEach((c) => channelClipsList.appendChild(createClipCardEl(c)));
+  activeChannelClipsCursor = clipRes?.pagination?.cursor || null;
+  if (channelClipsMoreBtn) {
+    channelClipsMoreBtn.hidden = !activeChannelClipsCursor;
+    channelClipsMoreBtn.onclick = async () => {
+      if (!activeChannelClipsCursor || isLoadingMoreClips || !activeChannelInfo) return;
+      isLoadingMoreClips = true;
+      channelClipsMoreBtn.disabled = true;
+      channelClipsMoreBtn.textContent = "読み込み中...";
+      try {
+        const res = await twitchApiFetch(`clips?broadcaster_id=${encodeURIComponent(activeChannelInfo.id)}&first=20&after=${encodeURIComponent(activeChannelClipsCursor)}`);
+        const more = res?.data || [];
+        more.forEach((c) => channelClipsList.appendChild(createClipCardEl(c)));
+        activeChannelClipsCursor = res?.pagination?.cursor || null;
+        channelClipsMoreBtn.hidden = !activeChannelClipsCursor;
+      } finally {
+        isLoadingMoreClips = false;
+        channelClipsMoreBtn.disabled = false;
+        channelClipsMoreBtn.textContent = "もっと見る";
+      }
+    };
+  }
 }
 
 const appVersionBadge = document.getElementById("app-version-badge");
