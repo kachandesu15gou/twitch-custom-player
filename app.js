@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.3";
+const APP_VERSION = "v9.4.4";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -76,6 +76,7 @@ const chatFrame = document.getElementById("twitch-chat");
 const chatPlaceholder = document.getElementById("chat-placeholder");
 
 const landscapeOverlay = document.getElementById("landscape-overlay");
+const landscapeStage = document.getElementById("landscape-stage");
 const landscapeSlot = document.getElementById("landscape-player-slot");
 
 const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
@@ -205,94 +206,36 @@ let favoriteChannels = [];
 let followingLiveCache = [];
 let switcherOpen = false;
 
-// 弾幕スタック（段）管理
-let stackCounts = [];
-let maxStack = 10;
-let danmakuContainerWidth = 700;
-let activeDanmakuTrackers = new Set();
-let danmakuRafId = null;
-
 const defaultSettings = {
-  enabled: true,
-  showUsername: false,
-  timingMode: "length", // "length" | "fixed"
-  easing: "linear", // "linear" | "curve"
-  speed: 7,
-  density: 3, // 0..3
-  lineHeight: 1.25,
-  size: 24,
-  fontWeight: "700",
-  fontFamily: "system",
-  opacity: 85,
-  textColor: "#ffffff",
-  shadow: true,
-  stroke: false,
-  strokeWidth: 1.5,
-  strokeColor: "#000000",
-  thirdPartyEmotes: true,
-  emoteScale: 1.15,
-  maxChars: 0,
-  clearOnSwitch: true,
-  ngWords: ""
+  enabled: true, showUsername: false, timingMode: "length", easing: "linear",
+  speed: 7, density: 3, lineHeight: 1.25, size: 24, fontWeight: "700", fontFamily: "system",
+  opacity: 85, textColor: "#ffffff", shadow: true, stroke: false, strokeWidth: 1.5,
+  strokeColor: "#000000", thirdPartyEmotes: true, emoteScale: 1.15, maxChars: 0,
+  clearOnSwitch: true, ngWords: ""
 };
 
 const defaultStatsSettings = {
-  enabled: false,
-  hideNa: true,
-  align: "center",
-  vpos: "top",
-  fontSize: 12,
-  bgOpacity: 62,
-  textOpacity: 100,
-  fontFamily: "system",
-  border: true,
-  blur: true,
-  wrap: false,
-  channel: true,
-  quality: true,
-  danmaku: false,
-  irc: true,
-  clock: true,
-  fps: false,
-  latency: false,
-  buffer: false,
-  skipped: false,
-  bitrate: false,
-  resolution: false
+  enabled: false, hideNa: true, align: "center", vpos: "top", fontSize: 12,
+  bgOpacity: 62, textOpacity: 100, fontFamily: "system", border: true, blur: true,
+  wrap: false, channel: true, quality: true, danmaku: false, irc: true, clock: true,
+  fps: false, latency: false, buffer: false, skipped: false, bitrate: false, resolution: false
 };
 
-function safeStorageGet(key) {
-  try { return window.localStorage.getItem(key); } catch { return null; }
-}
-function safeStorageSet(key, val) {
-  try { window.localStorage.setItem(key, val); } catch {}
-}
-function safeStorageRemove(key) {
-  try { window.localStorage.removeItem(key); } catch {}
-}
+function safeStorageGet(k) { try { return window.localStorage.getItem(k); } catch { return null; } }
+function safeStorageSet(k, v) { try { window.localStorage.setItem(k, v); } catch {} }
+function safeStorageRemove(k) { try { window.localStorage.removeItem(k); } catch {} }
 
 function loadSettings() {
-  try {
-    const raw = safeStorageGet(STORAGE_KEY);
-    if (!raw) return { ...defaultSettings };
-    return { ...defaultSettings, ...JSON.parse(raw) };
-  } catch { return { ...defaultSettings }; }
+  try { const r = safeStorageGet(STORAGE_KEY); return r ? { ...defaultSettings, ...JSON.parse(r) } : { ...defaultSettings }; }
+  catch { return { ...defaultSettings }; }
 }
-
 function loadStatsSettings() {
-  try {
-    const raw = safeStorageGet(STATS_STORAGE_KEY);
-    if (!raw) return { ...defaultStatsSettings };
-    return { ...defaultStatsSettings, ...JSON.parse(raw) };
-  } catch { return { ...defaultStatsSettings }; }
+  try { const r = safeStorageGet(STATS_STORAGE_KEY); return r ? { ...defaultStatsSettings, ...JSON.parse(r) } : { ...defaultStatsSettings }; }
+  catch { return { ...defaultStatsSettings }; }
 }
-
 function loadFavorites() {
-  try {
-    const raw = safeStorageGet(FAV_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch { return []; }
+  try { const r = safeStorageGet(FAV_STORAGE_KEY); const p = r ? JSON.parse(r) : []; return Array.isArray(p) ? p : []; }
+  catch { return []; }
 }
 
 let settings = loadSettings();
@@ -303,245 +246,116 @@ function isConfiguredClientId() {
   const val = String(TWITCH_CLIENT_ID || "").trim();
   return Boolean(val && val !== "YOUR_TWITCH_CLIENT_ID" && /^[a-z0-9]{15,64}$/i.test(val));
 }
-
 function formatViewerCount(num) {
   const n = Number(num) || 0;
-  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
-  return n.toLocaleString("ja-JP");
+  return n >= 10000 ? `${(n / 10000).toFixed(1)}万` : n.toLocaleString("ja-JP");
 }
-
 function buildThumbnailUrl(tpl, width = 320, height = 180) {
-  if (!tpl) return "";
-  return tpl.replace("{width}", String(width)).replace("{height}", String(height));
+  return tpl ? tpl.replace("{width}", String(width)).replace("{height}", String(height)) : "";
 }
-
 function extractTokenFromHash() {
   const hash = window.location.hash;
   if (!hash || !hash.includes("access_token=")) return;
-  const params = new URLSearchParams(hash.slice(1));
-  const token = params.get("access_token");
+  const token = new URLSearchParams(hash.slice(1)).get("access_token");
   if (token) {
     accessToken = token;
     safeStorageSet(TOKEN_STORAGE_KEY, token);
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
   }
 }
-
 function startTwitchLogin() {
-  if (!isConfiguredClientId()) {
-    alert("Twitchログインを有効にするには、app.js の TWITCH_CLIENT_ID にご自身の Client ID を設定してください。");
-    return;
-  }
-  const url =
-    "https://id.twitch.tv/oauth2/authorize" +
-    `?client_id=${encodeURIComponent(TWITCH_CLIENT_ID)}` +
-    `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}` +
-    "&response_type=token" +
-    `&scope=${encodeURIComponent(OAUTH_SCOPES)}`;
-  window.location.href = url;
+  if (!isConfiguredClientId()) { alert("app.js の TWITCH_CLIENT_ID を設定してください。"); return; }
+  window.location.href = `https://id.twitch.tv/oauth2/authorize?client_id=${encodeURIComponent(TWITCH_CLIENT_ID)}&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&response_type=token&scope=${encodeURIComponent(OAUTH_SCOPES)}`;
 }
-
 function logoutTwitch() {
-  accessToken = "";
-  currentUser = null;
-  followingLiveCache = [];
-  safeStorageRemove(TOKEN_STORAGE_KEY);
-  syncAuthUI();
-  renderHomeData();
+  accessToken = ""; currentUser = null; followingLiveCache = [];
+  safeStorageRemove(TOKEN_STORAGE_KEY); syncAuthUI(); renderHomeData();
 }
-
 function syncAuthUI() {
   const loggedIn = Boolean(accessToken && isConfiguredClientId());
-  loginBtn.hidden = loggedIn;
-  logoutBtn.hidden = !loggedIn;
-  homeLoginPrompt.hidden = loggedIn;
+  loginBtn.hidden = loggedIn; logoutBtn.hidden = !loggedIn; homeLoginPrompt.hidden = loggedIn;
 }
-
 async function twitchApiFetch(path) {
   if (!accessToken || !isConfiguredClientId()) return null;
   try {
     const res = await fetch(`https://api.twitch.tv/helix/${path}`, {
-      headers: {
-        "Client-ID": TWITCH_CLIENT_ID,
-        "Authorization": `Bearer ${accessToken}`
-      }
+      headers: { "Client-ID": TWITCH_CLIENT_ID, "Authorization": `Bearer ${accessToken}` }
     });
     if (res.status === 401) { logoutTwitch(); return null; }
-    if (!res.ok) return null;
-    return await res.json();
+    return res.ok ? await res.json() : null;
   } catch { return null; }
 }
 
 function createStreamCard(stream) {
   const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "stream-card";
-
-  const thumbWrap = document.createElement("div");
-  thumbWrap.className = "stream-thumb-wrap";
+  btn.type = "button"; btn.className = "stream-card";
+  const thumbWrap = document.createElement("div"); thumbWrap.className = "stream-thumb-wrap";
   if (stream.thumbnail_url) {
-    const img = document.createElement("img");
-    img.className = "stream-thumb";
-    img.src = buildThumbnailUrl(stream.thumbnail_url, 320, 180);
-    img.alt = stream.title || stream.user_name || "";
-    img.loading = "lazy";
+    const img = document.createElement("img"); img.className = "stream-thumb";
+    img.src = buildThumbnailUrl(stream.thumbnail_url, 320, 180); img.alt = stream.title || stream.user_name || ""; img.loading = "lazy";
     thumbWrap.appendChild(img);
   }
-  const badge = document.createElement("div");
-  badge.className = "viewer-badge";
-  const dot = document.createElement("span");
-  dot.className = "viewer-dot";
-  badge.appendChild(dot);
-  badge.appendChild(document.createTextNode(formatViewerCount(stream.viewer_count)));
+  const badge = document.createElement("div"); badge.className = "viewer-badge";
+  badge.innerHTML = `<span class="viewer-dot"></span>${formatViewerCount(stream.viewer_count)}`;
   thumbWrap.appendChild(badge);
-
-  const meta = document.createElement("div");
-  meta.className = "stream-meta";
-
-  const userRow = document.createElement("div");
-  userRow.className = "stream-user-row";
-  const userName = document.createElement("span");
-  userName.className = "stream-user-name";
-  userName.textContent = stream.user_name || stream.user_login || "";
+  const meta = document.createElement("div"); meta.className = "stream-meta";
+  const userRow = document.createElement("div"); userRow.className = "stream-user-row";
+  const userName = document.createElement("span"); userName.className = "stream-user-name"; userName.textContent = stream.user_name || stream.user_login || "";
   userRow.appendChild(userName);
-
-  const title = document.createElement("div");
-  title.className = "stream-title";
-  title.textContent = stream.title || "ライブ配信中";
-
-  const game = document.createElement("div");
-  game.className = "stream-game";
-  game.textContent = stream.game_name || "";
-
-  meta.appendChild(userRow);
-  meta.appendChild(title);
-  if (stream.game_name) meta.appendChild(game);
-
+  const title = document.createElement("div"); title.className = "stream-title"; title.textContent = stream.title || "ライブ配信中";
+  const game = document.createElement("div"); game.className = "stream-game"; game.textContent = stream.game_name || "";
+  meta.appendChild(userRow); meta.appendChild(title); if (stream.game_name) meta.appendChild(game);
   if (Array.isArray(stream.tags) && stream.tags.length > 0) {
-    const tagRow = document.createElement("div");
-    tagRow.className = "tag-row";
-    stream.tags.slice(0, 2).forEach((t) => {
-      const pill = document.createElement("span");
-      pill.className = "tag-pill";
-      pill.textContent = t;
-      tagRow.appendChild(pill);
-    });
+    const tagRow = document.createElement("div"); tagRow.className = "tag-row";
+    stream.tags.slice(0, 2).forEach((t) => { const pill = document.createElement("span"); pill.className = "tag-pill"; pill.textContent = t; tagRow.appendChild(pill); });
     meta.appendChild(tagRow);
   }
-
-  btn.appendChild(thumbWrap);
-  btn.appendChild(meta);
-
-  btn.addEventListener("click", () => {
-    openPlayerScreen(stream.user_login || stream.user_name, {
-      displayName: stream.user_name || stream.user_login,
-      subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`,
-      autoLandscape: false
-    });
-  });
-
+  btn.appendChild(thumbWrap); btn.appendChild(meta);
+  btn.addEventListener("click", () => openPlayerScreen(stream.user_login || stream.user_name, {
+    displayName: stream.user_name || stream.user_login,
+    subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`,
+    autoLandscape: false
+  }));
   return btn;
 }
 
 function createQuickChannelCard(loginName, noteText = "タップして再生") {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "stream-card";
-
-  const thumbWrap = document.createElement("div");
-  thumbWrap.className = "stream-thumb-wrap";
-
-  const img = document.createElement("img");
-  img.className = "stream-thumb";
-  img.src = `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(loginName)}-320x180.jpg`;
-  img.alt = loginName;
-  img.loading = "lazy";
-
-  const fallback = document.createElement("div");
-  fallback.className = "stream-thumb-fallback";
-  fallback.hidden = true;
+  const btn = document.createElement("button"); btn.type = "button"; btn.className = "stream-card";
+  const thumbWrap = document.createElement("div"); thumbWrap.className = "stream-thumb-wrap";
+  const img = document.createElement("img"); img.className = "stream-thumb";
+  img.src = `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(loginName)}-320x180.jpg`; img.alt = loginName; img.loading = "lazy";
+  const fallback = document.createElement("div"); fallback.className = "stream-thumb-fallback"; fallback.hidden = true;
   fallback.innerHTML = `<span>LIVE</span><span class="stream-thumb-fallback-sub">${loginName}</span>`;
-
-  img.addEventListener("error", () => {
-    img.hidden = true;
-    fallback.hidden = false;
-  });
-
-  thumbWrap.appendChild(img);
-  thumbWrap.appendChild(fallback);
-
-  const meta = document.createElement("div");
-  meta.className = "stream-meta";
-  const userRow = document.createElement("div");
-  userRow.className = "stream-user-row";
-  userRow.textContent = loginName;
-  const sub = document.createElement("div");
-  sub.className = "stream-game";
-  sub.textContent = noteText;
-
-  const pills = document.createElement("div");
-  pills.className = "stream-meta-badges";
-  const p1 = document.createElement("span");
-  p1.className = "stream-meta-pill";
-  p1.textContent = "日本語";
-  const p2 = document.createElement("span");
-  p2.className = "stream-meta-pill";
-  p2.textContent = "横画面対応";
-  pills.appendChild(p1);
-  pills.appendChild(p2);
-
-  meta.appendChild(userRow);
-  meta.appendChild(sub);
-  meta.appendChild(pills);
-  btn.appendChild(thumbWrap);
-  btn.appendChild(meta);
-
-  btn.addEventListener("click", () => {
-    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player", autoLandscape: false });
-  });
+  img.addEventListener("error", () => { img.hidden = true; fallback.hidden = false; });
+  thumbWrap.appendChild(img); thumbWrap.appendChild(fallback);
+  const meta = document.createElement("div"); meta.className = "stream-meta";
+  const userRow = document.createElement("div"); userRow.className = "stream-user-row"; userRow.textContent = loginName;
+  const sub = document.createElement("div"); sub.className = "stream-game"; sub.textContent = noteText;
+  const pills = document.createElement("div"); pills.className = "stream-meta-badges";
+  pills.innerHTML = `<span class="stream-meta-pill">日本語</span><span class="stream-meta-pill">横画面対応</span>`;
+  meta.appendChild(userRow); meta.appendChild(sub); meta.appendChild(pills);
+  btn.appendChild(thumbWrap); btn.appendChild(meta);
+  btn.addEventListener("click", () => openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player", autoLandscape: false }));
   return btn;
 }
 
 async function renderHomeData() {
-  followingLiveList.innerHTML = "";
-  liveStreamsList.innerHTML = "";
-
+  followingLiveList.innerHTML = ""; liveStreamsList.innerHTML = "";
   if (!accessToken || !isConfiguredClientId()) {
     followingEmptyMsg.hidden = false;
-    followingEmptyMsg.textContent = favoriteChannels.length > 0
-      ? "ログインするとライブ状況が自動表示されます（下はローカルお気に入り）。"
-      : "ログインするか、お気に入りを追加してください。";
-
-    if (favoriteChannels.length > 0) {
-      favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで横画面再生）")));
-    } else {
-      const SAMPLE_CHANNELS = [
-      { login: "fps_shaka", note: "人気配信サンプル・FPS/雑談（タップで再生）" },
-      { login: "stylishnoob4", note: "人気配信サンプル・ゲーム/雑談（タップで再生）" },
-      { login: "valorant_jpn", note: "公式/イベントサンプル（タップで再生）" }
-    ];
-    SAMPLE_CHANNELS.forEach((c) => followingLiveList.appendChild(createQuickChannelCard(c.login, c.note)));
-    }
-
-    liveEmptyMsg.hidden = false;
-    liveEmptyMsg.textContent = "Client ID 設定・ログイン後に現在ライブ中のおすすめ配信が表示されます。";
+    followingEmptyMsg.textContent = favoriteChannels.length > 0 ? "ログインするとライブ状況が自動表示されます（下はローカルお気に入り）。" : "ログインするか、お気に入りを追加してください。";
+    if (favoriteChannels.length > 0) favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで再生）")));
+    else [{ login: "fps_shaka", note: "人気配信サンプル・FPS/雑談" }, { login: "stylishnoob4", note: "人気配信サンプル・ゲーム/雑談" }, { login: "valorant_jpn", note: "公式/イベントサンプル" }]
+      .forEach((c) => followingLiveList.appendChild(createQuickChannelCard(c.login, c.note)));
+    liveEmptyMsg.hidden = false; liveEmptyMsg.textContent = "ログイン後に現在ライブ中のおすすめ配信が表示されます。";
     return;
   }
-
-  if (!currentUser) {
-    const me = await twitchApiFetch("users");
-    currentUser = me?.data?.[0] || null;
-  }
-
+  if (!currentUser) { const me = await twitchApiFetch("users"); currentUser = me?.data?.[0] || null; }
   if (currentUser?.id) {
-    const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
-    const list = followed?.data || [];
-    followingLiveCache = list;
-    followingEmptyMsg.hidden = list.length > 0;
-    followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
+    const list = await fetchFollowingLiveStreams({ force: true });
+    followingEmptyMsg.hidden = list.length > 0; followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
     list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
   }
-
   const live = await twitchApiFetch("streams?first=25&language=ja");
   const liveList = live?.data || [];
   liveEmptyMsg.hidden = liveList.length > 0;
@@ -549,41 +363,21 @@ async function renderHomeData() {
 }
 
 async function renderBrowseData() {
-  categoriesGrid.innerHTML = "";
-  browseChannelsList.innerHTML = "";
-
+  categoriesGrid.innerHTML = ""; browseChannelsList.innerHTML = "";
   if (!accessToken || !isConfiguredClientId()) {
-    categoriesEmptyMsg.hidden = false;
-    categoriesEmptyMsg.textContent = "ログインするとカテゴリー一覧が表示されます。上の検索バーからチャンネル名を直接入力して再生できます。";
-    browseChannelsEmptyMsg.hidden = false;
-    browseChannelsEmptyMsg.textContent = "ログインするとライブ配信中のチャンネル一覧が表示されます。";
+    categoriesEmptyMsg.hidden = false; categoriesEmptyMsg.textContent = "ログインするとカテゴリー一覧が表示されます。";
+    browseChannelsEmptyMsg.hidden = false; browseChannelsEmptyMsg.textContent = "ログインするとライブ配信中のチャンネル一覧が表示されます。";
     return;
   }
-
   const topGames = await twitchApiFetch("games/top?first=18");
   const games = topGames?.data || [];
   categoriesEmptyMsg.hidden = games.length > 0;
   games.forEach((g) => {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "category-card";
-    const img = document.createElement("img");
-    img.className = "category-boxart";
-    img.src = buildThumbnailUrl(g.box_art_url, 180, 240);
-    img.alt = g.name || "";
-    img.loading = "lazy";
-    const name = document.createElement("div");
-    name.className = "category-name";
-    name.textContent = g.name || "";
-    card.appendChild(img);
-    card.appendChild(name);
-    card.addEventListener("click", () => {
-      switchBrowseSubtab("channels");
-      loadStreamsByGame(g.id);
-    });
+    const card = document.createElement("button"); card.type = "button"; card.className = "category-card";
+    card.innerHTML = `<img class="category-boxart" src="${buildThumbnailUrl(g.box_art_url, 180, 240)}" alt="${g.name || ""}" loading="lazy"><div class="category-name">${g.name || ""}</div>`;
+    card.addEventListener("click", () => { switchBrowseSubtab("channels"); loadStreamsByGame(g.id); });
     categoriesGrid.appendChild(card);
   });
-
   const live = await twitchApiFetch("streams?first=25&language=ja");
   const liveList = live?.data || [];
   browseChannelsEmptyMsg.hidden = liveList.length > 0;
@@ -602,402 +396,193 @@ async function performBrowseSearch(rawQuery) {
   const q = String(rawQuery || "").trim();
   browseSearchClear.hidden = !q;
   if (!q) { browseSearchResultsWrap.hidden = true; return; }
-
-  browseSearchResultsWrap.hidden = false;
-  browseSearchList.innerHTML = "";
-
+  browseSearchResultsWrap.hidden = false; browseSearchList.innerHTML = "";
   const normalized = normalizeChannel(q);
   if (!accessToken || !isConfiguredClientId()) {
-    browseSearchEmpty.hidden = true;
-    browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを横画面再生"));
-    return;
+    browseSearchEmpty.hidden = true; browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを再生")); return;
   }
-
   const res = await twitchApiFetch(`search/channels?query=${encodeURIComponent(q)}&live_only=true&first=20`);
   const list = res?.data || [];
-  if (list.length === 0) {
-    browseSearchEmpty.hidden = false;
-    browseSearchList.appendChild(createQuickChannelCard(normalized, "直接入力で再生を試す"));
-    return;
-  }
+  if (!list.length) { browseSearchEmpty.hidden = false; browseSearchList.appendChild(createQuickChannelCard(normalized, "直接入力で再生を試す")); return; }
   browseSearchEmpty.hidden = true;
-  list.forEach((ch) => {
-    browseSearchList.appendChild(createStreamCard({
-      user_login: ch.broadcaster_login,
-      user_name: ch.display_name,
-      title: ch.title,
-      game_name: ch.game_name,
-      thumbnail_url: ch.thumbnail_url,
-      viewer_count: ch.is_live ? 1 : 0,
-      tags: ch.tags
-    }));
-  });
+  list.forEach((ch) => browseSearchList.appendChild(createStreamCard({
+    user_login: ch.broadcaster_login, user_name: ch.display_name, title: ch.title, game_name: ch.game_name,
+    thumbnail_url: ch.thumbnail_url, viewer_count: ch.is_live ? 1 : 0, tags: ch.tags
+  })));
 }
 
 function switchPage(page) {
-  viewHome.hidden = page !== "home";
-  viewBrowse.hidden = page !== "browse";
-  viewPlayer.hidden = page !== "player";
-  bottomNav.hidden = page === "player";
-
-  navHomeBtn.classList.toggle("is-active", page === "home");
-  navBrowseBtn.classList.toggle("is-active", page === "browse");
-
+  viewHome.hidden = page !== "home"; viewBrowse.hidden = page !== "browse"; viewPlayer.hidden = page !== "player"; bottomNav.hidden = page === "player";
+  navHomeBtn.classList.toggle("is-active", page === "home"); navBrowseBtn.classList.toggle("is-active", page === "browse");
   if (page === "browse" && categoriesGrid.children.length === 0) renderBrowseData();
 }
-
 function switchHomeSubtab(tab) {
-  const isFollowing = tab === "following";
-  homeTabFollowing.classList.toggle("is-active", isFollowing);
-  homeTabLive.classList.toggle("is-active", !isFollowing);
-  homeFollowingPanel.hidden = !isFollowing;
-  homeLivePanel.hidden = isFollowing;
+  const isF = tab === "following";
+  homeTabFollowing.classList.toggle("is-active", isF); homeTabLive.classList.toggle("is-active", !isF);
+  homeFollowingPanel.hidden = !isF; homeLivePanel.hidden = isF;
 }
-
 function switchBrowseSubtab(tab) {
-  const isCategories = tab === "categories";
-  browseTabCategories.classList.toggle("is-active", isCategories);
-  browseTabChannels.classList.toggle("is-active", !isCategories);
-  browseCategoriesPanel.hidden = !isCategories;
-  browseChannelsPanel.hidden = isCategories;
+  const isC = tab === "categories";
+  browseTabCategories.classList.toggle("is-active", isC); browseTabChannels.classList.toggle("is-active", !isC);
+  browseCategoriesPanel.hidden = !isC; browseChannelsPanel.hidden = isC;
 }
-
 function syncFavoriteButton() {
   const isFav = Boolean(currentChannel && favoriteChannels.includes(currentChannel));
-  favoriteToggleBtn.textContent = isFav ? "♥" : "♡";
-  favoriteToggleBtn.classList.toggle("is-fav", isFav);
+  favoriteToggleBtn.textContent = isFav ? "♥" : "♡"; favoriteToggleBtn.classList.toggle("is-fav", isFav);
 }
-
 function toggleFavoriteChannel() {
   if (!currentChannel) return;
-  if (favoriteChannels.includes(currentChannel)) {
-    favoriteChannels = favoriteChannels.filter((c) => c !== currentChannel);
-  } else {
-    favoriteChannels.push(currentChannel);
-  }
-  safeStorageSet(FAV_STORAGE_KEY, JSON.stringify(favoriteChannels));
-  syncFavoriteButton();
+  favoriteChannels = favoriteChannels.includes(currentChannel) ? favoriteChannels.filter((c) => c !== currentChannel) : [...favoriteChannels, currentChannel];
+  safeStorageSet(FAV_STORAGE_KEY, JSON.stringify(favoriteChannels)); syncFavoriteButton();
   if (!accessToken || !isConfiguredClientId()) renderHomeData();
 }
-
 function openPlayerScreen(channelRaw, meta = {}) {
   if (!viewHome.hidden) lastPageBeforePlayer = "home";
   if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
-
-  const ch = normalizeChannel(channelRaw);
-  if (!ch) return;
-
-  playerChannelName.textContent = meta.displayName || ch || "チャンネル未選択";
+  const ch = normalizeChannel(channelRaw); if (!ch) return;
+  playerChannelName.textContent = meta.displayName || ch;
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
-  playerChannelAvatar.textContent = (meta.displayName || ch || "T").slice(0, 1).toUpperCase();
-
-  switchPage("player");
-  loadChannel(ch);
-  syncFavoriteButton();
-
+  playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
+  switchPage("player"); loadChannel(ch); syncFavoriteButton();
   if (meta.autoLandscape && !isLandscape) enterLandscape();
 }
+function backFromPlayer() { if (isLandscape) exitLandscape(); switchPage(lastPageBeforePlayer || "home"); }
 
-function backFromPlayer() {
-  if (isLandscape) exitLandscape();
-  switchPage(lastPageBeforePlayer || "home");
-}
-
-// ===== 設定保存・UI反映 =====
 function saveSettings() {
   settings = {
-    enabled: optEnabled.checked,
-    showUsername: optShowUsername.checked,
-    timingMode: optTimingMode.value,
-    easing: optEasing.value,
-    speed: Number(optSpeed.value),
-    density: Number(optDensity.value),
-    lineHeight: Number(optLineHeight.value),
-    size: Number(optSize.value),
-    fontWeight: optFontWeight.value,
-    fontFamily: optFontFamily.value,
-    opacity: Number(optOpacity.value),
-    textColor: optTextColor.value,
-    shadow: optShadow.checked,
-    stroke: optStroke.checked,
-    strokeWidth: Number(optStrokeWidth.value),
-    strokeColor: optStrokeColor.value,
-    thirdPartyEmotes: optThirdParty.checked,
-    emoteScale: Number(optEmoteScale.value),
-    maxChars: Number(optMaxChars.value),
-    clearOnSwitch: optClearOnSwitch.checked,
-    ngWords: optNg.value.trim()
+    enabled: optEnabled.checked, showUsername: optShowUsername.checked, timingMode: optTimingMode.value,
+    easing: optEasing.value, speed: Number(optSpeed.value), density: Number(optDensity.value),
+    lineHeight: Number(optLineHeight.value), size: Number(optSize.value), fontWeight: optFontWeight.value,
+    fontFamily: optFontFamily.value, opacity: Number(optOpacity.value), textColor: optTextColor.value,
+    shadow: optShadow.checked, stroke: optStroke.checked, strokeWidth: Number(optStrokeWidth.value),
+    strokeColor: optStrokeColor.value, thirdPartyEmotes: optThirdParty.checked, emoteScale: Number(optEmoteScale.value),
+    maxChars: Number(optMaxChars.value), clearOnSwitch: optClearOnSwitch.checked, ngWords: optNg.value.trim()
   };
-  safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
-  recalcDanmakuMetrics();
-  syncSettingsUI();
-  if (!settings.enabled) clearAllDanmaku();
-  updateStatsOverlay();
+  safeStorageSet(STORAGE_KEY, JSON.stringify(settings)); recalcDanmakuMetrics(); syncSettingsUI();
+  if (!settings.enabled) clearAllDanmaku(); updateStatsOverlay();
 }
-
 function saveStatsSettings() {
   statsSettings = {
-    enabled: statInputs.enabled.checked,
-    hideNa: statInputs.hideNa.checked,
-    align: statInputs.align.value,
-    vpos: statInputs.vpos.value,
-    fontSize: Number(statInputs.fontSize.value),
-    bgOpacity: Number(statInputs.bgOpacity.value),
-    textOpacity: Number(statInputs.textOpacity.value),
-    fontFamily: statInputs.fontFamily.value,
-    border: statInputs.border.checked,
-    blur: statInputs.blur.checked,
-    wrap: statInputs.wrap.checked,
-    channel: statInputs.channel.checked,
-    quality: statInputs.quality.checked,
-    danmaku: statInputs.danmaku.checked,
-    irc: statInputs.irc.checked,
-    clock: statInputs.clock.checked,
-    fps: statInputs.fps.checked,
-    latency: statInputs.latency.checked,
-    buffer: statInputs.buffer.checked,
-    skipped: statInputs.skipped.checked,
-    bitrate: statInputs.bitrate.checked,
-    resolution: statInputs.resolution.checked
+    enabled: statInputs.enabled.checked, hideNa: statInputs.hideNa.checked, align: statInputs.align.value,
+    vpos: statInputs.vpos.value, fontSize: Number(statInputs.fontSize.value), bgOpacity: Number(statInputs.bgOpacity.value),
+    textOpacity: Number(statInputs.textOpacity.value), fontFamily: statInputs.fontFamily.value,
+    border: statInputs.border.checked, blur: statInputs.blur.checked, wrap: statInputs.wrap.checked,
+    channel: statInputs.channel.checked, quality: statInputs.quality.checked, danmaku: statInputs.danmaku.checked,
+    irc: statInputs.irc.checked, clock: statInputs.clock.checked, fps: statInputs.fps.checked,
+    latency: statInputs.latency.checked, buffer: statInputs.buffer.checked, skipped: statInputs.skipped.checked,
+    bitrate: statInputs.bitrate.checked, resolution: statInputs.resolution.checked
   };
-  safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings));
-  syncStatsUI();
-  applyStatsStyle();
-  updateStatsOverlay();
+  safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings)); syncStatsUI(); applyStatsStyle(); updateStatsOverlay();
 }
-
 function syncSettingsUI() {
-  optEnabled.checked = settings.enabled;
-  optShowUsername.checked = Boolean(settings.showUsername);
-  optTimingMode.value = settings.timingMode || "length";
-  optEasing.value = settings.easing || "linear";
-  optSpeed.value = settings.speed;
-  optDensity.value = String(settings.density ?? 3);
-  optLineHeight.value = settings.lineHeight ?? 1.25;
-  optSize.value = settings.size;
-  optFontWeight.value = String(settings.fontWeight || "700");
-  optFontFamily.value = settings.fontFamily || "system";
-  optOpacity.value = settings.opacity;
-  optTextColor.value = settings.textColor || "#ffffff";
-  optShadow.checked = Boolean(settings.shadow);
-  optStroke.checked = Boolean(settings.stroke);
-  optStrokeWidth.value = settings.strokeWidth ?? 1.5;
-  optStrokeColor.value = settings.strokeColor || "#000000";
-  optThirdParty.checked = Boolean(settings.thirdPartyEmotes);
-  optEmoteScale.value = settings.emoteScale ?? 1.15;
-  optMaxChars.value = settings.maxChars ?? 0;
-  optClearOnSwitch.checked = settings.clearOnSwitch !== false;
-  optNg.value = settings.ngWords || "";
-
-  valSpeed.textContent = settings.speed;
-  valLineHeight.textContent = Number(settings.lineHeight ?? 1.25).toFixed(2);
-  valSize.textContent = settings.size;
-  valOpacity.textContent = settings.opacity;
-  valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
-  valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2);
-  valMaxChars.textContent = settings.maxChars ?? 0;
-
-  summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF";
-  hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
+  optEnabled.checked = settings.enabled; optShowUsername.checked = Boolean(settings.showUsername);
+  optTimingMode.value = settings.timingMode || "length"; optEasing.value = settings.easing || "linear";
+  optSpeed.value = settings.speed; optDensity.value = String(settings.density ?? 3); optLineHeight.value = settings.lineHeight ?? 1.25;
+  optSize.value = settings.size; optFontWeight.value = String(settings.fontWeight || "700"); optFontFamily.value = settings.fontFamily || "system";
+  optOpacity.value = settings.opacity; optTextColor.value = settings.textColor || "#ffffff"; optShadow.checked = Boolean(settings.shadow);
+  optStroke.checked = Boolean(settings.stroke); optStrokeWidth.value = settings.strokeWidth ?? 1.5; optStrokeColor.value = settings.strokeColor || "#000000";
+  optThirdParty.checked = Boolean(settings.thirdPartyEmotes); optEmoteScale.value = settings.emoteScale ?? 1.15;
+  optMaxChars.value = settings.maxChars ?? 0; optClearOnSwitch.checked = settings.clearOnSwitch !== false; optNg.value = settings.ngWords || "";
+  valSpeed.textContent = settings.speed; valLineHeight.textContent = Number(settings.lineHeight ?? 1.25).toFixed(2);
+  valSize.textContent = settings.size; valOpacity.textContent = settings.opacity; valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
+  valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2); valMaxChars.textContent = settings.maxChars ?? 0;
+  summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF"; hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
 }
-
 function syncStatsUI() {
-  statInputs.enabled.checked = Boolean(statsSettings.enabled);
-  statInputs.hideNa.checked = Boolean(statsSettings.hideNa);
-  statInputs.align.value = statsSettings.align || "center";
-  statInputs.vpos.value = statsSettings.vpos || "top";
-  statInputs.fontSize.value = statsSettings.fontSize ?? 12;
-  statInputs.bgOpacity.value = statsSettings.bgOpacity ?? 62;
-  statInputs.textOpacity.value = statsSettings.textOpacity ?? 100;
-  statInputs.fontFamily.value = statsSettings.fontFamily || "system";
-  statInputs.border.checked = statsSettings.border !== false;
-  statInputs.blur.checked = statsSettings.blur !== false;
-  statInputs.wrap.checked = Boolean(statsSettings.wrap);
-
-  ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution"].forEach((k) => {
-    if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]);
-  });
-
-  valStatFontSize.textContent = statsSettings.fontSize ?? 12;
-  valStatBgOpacity.textContent = statsSettings.bgOpacity ?? 62;
-  valStatTextOpacity.textContent = statsSettings.textOpacity ?? 100;
-
-  summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF";
-  applyStatsStyle();
-  statsOverlay.hidden = !statsSettings.enabled;
+  statInputs.enabled.checked = Boolean(statsSettings.enabled); statInputs.hideNa.checked = Boolean(statsSettings.hideNa);
+  statInputs.align.value = statsSettings.align || "center"; statInputs.vpos.value = statsSettings.vpos || "top";
+  statInputs.fontSize.value = statsSettings.fontSize ?? 12; statInputs.bgOpacity.value = statsSettings.bgOpacity ?? 62;
+  statInputs.textOpacity.value = statsSettings.textOpacity ?? 100; statInputs.fontFamily.value = statsSettings.fontFamily || "system";
+  statInputs.border.checked = statsSettings.border !== false; statInputs.blur.checked = statsSettings.blur !== false; statInputs.wrap.checked = Boolean(statsSettings.wrap);
+  ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution"].forEach((k) => { if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]); });
+  valStatFontSize.textContent = statsSettings.fontSize ?? 12; valStatBgOpacity.textContent = statsSettings.bgOpacity ?? 62; valStatTextOpacity.textContent = statsSettings.textOpacity ?? 100;
+  summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF"; applyStatsStyle(); statsOverlay.hidden = !statsSettings.enabled;
 }
-
 function applyStatsStyle() {
   statsOverlay.classList.remove("is-align-left", "is-align-center", "is-align-right");
-  const align = statsSettings.align || "center";
-  statsOverlay.classList.add(`is-align-${align}`);
+  statsOverlay.classList.add(`is-align-${statsSettings.align || "center"}`);
   statsOverlay.classList.toggle("is-vpos-bottom", statsSettings.vpos === "bottom");
   statsOverlay.classList.toggle("is-wrap", Boolean(statsSettings.wrap));
   statsOverlay.classList.toggle("is-no-border", statsSettings.border === false);
   statsOverlay.classList.toggle("is-no-blur", statsSettings.blur === false);
-
-  const bgAlpha = Math.max(0, Math.min(1, Number(statsSettings.bgOpacity ?? 62) / 100));
-  const textAlpha = Math.max(0.2, Math.min(1, Number(statsSettings.textOpacity ?? 100) / 100));
-  statsOverlay.style.backgroundColor = `rgba(18, 18, 22, ${bgAlpha})`;
-  statsOverlay.style.color = `rgba(255, 255, 255, ${textAlpha})`;
+  statsOverlay.style.backgroundColor = `rgba(18, 18, 22, ${Math.max(0, Math.min(1, Number(statsSettings.bgOpacity ?? 62) / 100))})`;
+  statsOverlay.style.color = `rgba(255, 255, 255, ${Math.max(0.2, Math.min(1, Number(statsSettings.textOpacity ?? 100) / 100))})`;
   statsOverlay.style.fontSize = `${statsSettings.fontSize ?? 12}px`;
   statsOverlay.style.fontFamily = FONT_STACKS[statsSettings.fontFamily] || FONT_STACKS.system;
 }
-
-function setStatus(text) {
-  if (statusMsg) statusMsg.textContent = text;
-}
-
+function setStatus(text) { if (statusMsg) statusMsg.textContent = text; }
 function normalizeChannel(raw) {
-  return String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\/(www\.)?twitch\.tv\//, "")
-    .replace(/[/?#].*$/, "");
+  return String(raw || "").trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, "").replace(/[/?#].*$/, "");
 }
-
 function updateStatsOverlay() {
-  if (!statsSettings.enabled) {
-    statsOverlay.hidden = true;
-    return;
-  }
-
-  let stats = {};
-  let quality = "auto";
+  if (!statsSettings.enabled) { statsOverlay.hidden = true; return; }
+  let stats = {}, quality = "auto";
   if (twitchPlayer && playerReady) {
-    try { if (typeof twitchPlayer.getPlaybackStats === "function") stats = twitchPlayer.getPlaybackStats() || {}; } catch {}
-    try { if (typeof twitchPlayer.getQuality === "function") quality = twitchPlayer.getQuality() || "auto"; } catch {}
+    try { stats = twitchPlayer.getPlaybackStats?.() || {}; } catch {}
+    try { quality = twitchPlayer.getQuality?.() || "auto"; } catch {}
   }
-
   const items = [];
-  const pushStat = (enabled, value) => {
-    if (!enabled) return;
-    const isNa = value === "--" || value === null || value === undefined || value === "";
-    if (isNa && statsSettings.hideNa) return;
-    items.push(isNa ? "--" : value);
-  };
-
-  pushStat(statsSettings.channel, currentChannel || "--");
-  pushStat(statsSettings.quality, quality === "auto" ? "自動" : quality);
-  pushStat(statsSettings.danmaku, `弾幕:${settings.enabled ? "ON" : "OFF"}`);
-  pushStat(statsSettings.irc, `IRC:${ircConnected ? "接続" : "切断"}`);
-
-  if (statsSettings.clock) {
-    const now = new Date();
-    items.push(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
-  }
-  if (statsSettings.fps) {
-    const rawFps = Number(stats.fps);
-    if (Number.isFinite(rawFps) && rawFps > 0 && rawFps <= 240) lastValidFps = Math.round(rawFps);
-    pushStat(true, lastValidFps !== null ? `${lastValidFps}fps` : "--");
-  }
-  if (statsSettings.latency) {
-    const rawLat = Number(stats.hlsLatencyBroadcaster);
-    if (Number.isFinite(rawLat) && rawLat >= 0 && rawLat <= 120) lastValidLatency = rawLat.toFixed(1);
-    pushStat(true, lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--");
-  }
-  if (statsSettings.buffer) {
-    const rawBuf = Number(stats.bufferSize);
-    pushStat(true, Number.isFinite(rawBuf) && rawBuf >= 0 && rawBuf <= 120 ? `buf:${rawBuf.toFixed(1)}s` : "--");
-  }
-  if (statsSettings.skipped) {
-    const rawSkip = Number(stats.skippedFrames);
-    pushStat(true, Number.isFinite(rawSkip) && rawSkip >= 0 ? `drop:${Math.round(rawSkip)}` : "--");
-  }
-  if (statsSettings.bitrate) {
-    const rawBr = Number(stats.playbackRate);
-    pushStat(true, Number.isFinite(rawBr) && rawBr > 0 ? `${Math.round(rawBr)}bps` : "--");
-  }
-  if (statsSettings.resolution) {
-    const res = typeof stats.videoResolution === "string" && stats.videoResolution.includes("x") ? stats.videoResolution : "--";
-    pushStat(true, res);
-  }
-
-  if (items.length === 0) { statsOverlay.hidden = true; return; }
-  statsOverlay.textContent = items.join("  |  ");
-  statsOverlay.hidden = false;
+  const push = (en, v) => { if (!en) return; const na = v === "--" || v == null || v === ""; if (na && statsSettings.hideNa) return; items.push(na ? "--" : v); };
+  push(statsSettings.channel, currentChannel || "--");
+  push(statsSettings.quality, quality === "auto" ? "自動" : quality);
+  push(statsSettings.danmaku, `弾幕:${settings.enabled ? "ON" : "OFF"}`);
+  push(statsSettings.irc, `IRC:${ircConnected ? "接続" : "切断"}`);
+  if (statsSettings.clock) { const n = new Date(); items.push(`${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}:${String(n.getSeconds()).padStart(2,"0")}`); }
+  if (statsSettings.fps) { const f = Number(stats.fps); if (Number.isFinite(f) && f > 0 && f <= 240) lastValidFps = Math.round(f); push(true, lastValidFps !== null ? `${lastValidFps}fps` : "--"); }
+  if (statsSettings.latency) { const l = Number(stats.hlsLatencyBroadcaster); if (Number.isFinite(l) && l >= 0 && l <= 120) lastValidLatency = l.toFixed(1); push(true, lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--"); }
+  if (statsSettings.buffer) { const b = Number(stats.bufferSize); push(true, Number.isFinite(b) && b >= 0 && b <= 120 ? `buf:${b.toFixed(1)}s` : "--"); }
+  if (statsSettings.skipped) { const s = Number(stats.skippedFrames); push(true, Number.isFinite(s) && s >= 0 ? `drop:${Math.round(s)}` : "--"); }
+  if (statsSettings.bitrate) { const br = Number(stats.playbackRate); push(true, Number.isFinite(br) && br > 0 ? `${Math.round(br)}bps` : "--"); }
+  if (statsSettings.resolution) { const r = typeof stats.videoResolution === "string" && stats.videoResolution.includes("x") ? stats.videoResolution : "--"; push(true, r); }
+  if (!items.length) { statsOverlay.hidden = true; return; }
+  statsOverlay.textContent = items.join("  |  "); statsOverlay.hidden = false;
 }
-
-function startStatsLoop() {
-  if (statsIntervalId) clearInterval(statsIntervalId);
-  statsIntervalId = setInterval(updateStatsOverlay, 1000);
-}
+function startStatsLoop() { if (statsIntervalId) clearInterval(statsIntervalId); statsIntervalId = setInterval(updateStatsOverlay, 1000); }
 
 // ===== コントロール＆フォロー中スイッチャー =====
 function closeFollowingSwitcher() {
   switcherOpen = false;
-  if (followingSwitcherPopover) {
-    followingSwitcherPopover.hidden = true;
-    followingSwitcherPopover.classList.add("is-hidden");
-  }
+  if (followingSwitcherPopover) { followingSwitcherPopover.hidden = true; followingSwitcherPopover.classList.add("is-hidden"); }
 }
-
 function syncAddonVisibility() {
   playerContainer.classList.toggle("is-landscape", isLandscape);
   nativeAddonBar.hidden = !isLandscape;
-  if (!isLandscape) {
-    clearTimeout(addonAutoHideTimer);
-    closeFollowingSwitcher();
-    controlsVisible = true;
-    nativeAddonBar.classList.add("is-hidden");
-    hudFullscreenBtn.classList.remove("is-hidden");
-  }
+  if (!isLandscape) { clearTimeout(addonAutoHideTimer); closeFollowingSwitcher(); controlsVisible = true; nativeAddonBar.classList.add("is-hidden"); hudFullscreenBtn.classList.remove("is-hidden"); }
 }
-
 function hideOverlayControls() {
-  if (!isLandscape) return;
-  clearTimeout(addonAutoHideTimer);
-  closeFollowingSwitcher();
-  controlsVisible = false;
-  nativeAddonBar.classList.add("is-hidden");
-  hudFullscreenBtn.classList.add("is-hidden");
+  if (!isLandscape) return; clearTimeout(addonAutoHideTimer); closeFollowingSwitcher();
+  controlsVisible = false; nativeAddonBar.classList.add("is-hidden"); hudFullscreenBtn.classList.add("is-hidden");
 }
-
 function showOverlayControls(autoHide = true) {
-  controlsVisible = true;
-  hudFullscreenBtn.classList.remove("is-hidden");
-  if (isLandscape) {
-    nativeAddonBar.hidden = false;
-    nativeAddonBar.classList.remove("is-hidden");
-  } else {
-    nativeAddonBar.hidden = true;
-    closeFollowingSwitcher();
-  }
-
+  controlsVisible = true; hudFullscreenBtn.classList.remove("is-hidden");
+  if (isLandscape) { nativeAddonBar.hidden = false; nativeAddonBar.classList.remove("is-hidden"); } else { nativeAddonBar.hidden = true; closeFollowingSwitcher(); }
   clearTimeout(addonAutoHideTimer);
   if (autoHide && isLandscape && !switcherOpen && settingsModal.hidden) {
-    addonAutoHideTimer = setTimeout(() => {
-      if (settingsModal.hidden && isLandscape && !switcherOpen) hideOverlayControls();
-    }, 3200);
+    addonAutoHideTimer = setTimeout(() => { if (settingsModal.hidden && isLandscape && !switcherOpen) hideOverlayControls(); }, 3200);
   }
 }
-
-function toggleOverlayControls() {
-  if (!isLandscape) return;
-  if (controlsVisible) hideOverlayControls(); else showOverlayControls(true);
-}
+function toggleOverlayControls() { if (!isLandscape) return; if (controlsVisible) hideOverlayControls(); else showOverlayControls(true); }
 
 async function fetchFollowingLiveStreams({ force = false } = {}) {
   if (!accessToken || !isConfiguredClientId()) {
     const fallback = favoriteChannels.length > 0 ? favoriteChannels : ["fps_shaka", "stylishnoob4", "valorant_jpn"];
     followingLiveCache = fallback.map((login) => ({
-      user_login: login,
-      user_name: login,
-      title: "お気に入り／候補",
-      game_name: "",
-      viewer_count: null,
-      isFallback: true
+      user_login: login, user_name: login, title: "お気に入り／候補", game_name: "", viewer_count: null, profile_image_url: "", isFallback: true
     }));
     return followingLiveCache;
   }
   if (!force && followingLiveCache.length > 0) return followingLiveCache;
-  if (!currentUser) {
-    const me = await twitchApiFetch("users");
-    currentUser = me?.data?.[0] || null;
-  }
+  if (!currentUser) { const me = await twitchApiFetch("users"); currentUser = me?.data?.[0] || null; }
   if (!currentUser?.id) return [];
   const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
-  followingLiveCache = followed?.data || [];
+  const streams = followed?.data || [];
+  if (streams.length > 0) {
+    const ids = streams.map((s) => `id=${encodeURIComponent(s.user_id)}`).join("&");
+    const usersRes = await twitchApiFetch(`users?${ids}`);
+    const avatarMap = new Map((usersRes?.data || []).map((u) => [u.id, u.profile_image_url]));
+    streams.forEach((s) => { s.profile_image_url = avatarMap.get(s.user_id) || ""; });
+  }
+  followingLiveCache = streams;
   return followingLiveCache;
 }
 
@@ -1007,42 +592,55 @@ async function renderFollowingSwitcher({ force = false } = {}) {
   const list = await fetchFollowingLiveStreams({ force });
   followingSwitcherList.innerHTML = "";
   if (!list.length) {
-    const empty = document.createElement("div");
-    empty.className = "switcher-item-sub";
-    empty.textContent = "現在ライブ中のフォロー配信はありません。";
-    followingSwitcherList.appendChild(empty);
+    followingSwitcherList.innerHTML = `<div class="switcher-item-sub">現在ライブ中のフォロー配信はありません。</div>`;
     return;
   }
   for (const s of list) {
-    const login = normalizeChannel(s.user_login || s.user_name);
-    if (!login) continue;
+    const login = normalizeChannel(s.user_login || s.user_name); if (!login) continue;
     const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "switcher-item-btn";
+    btn.type = "button"; btn.className = "switcher-item-btn";
     if (login === currentChannel) btn.classList.add("is-current");
-    const top = document.createElement("div");
-    top.className = "switcher-item-top";
-    const nameEl = document.createElement("span");
-    nameEl.textContent = s.user_name || login;
-    const countEl = document.createElement("span");
-    countEl.textContent = s.isFallback ? "候補" : `${formatViewerCount(s.viewer_count)}人`;
-    top.appendChild(nameEl);
-    top.appendChild(countEl);
-    const sub = document.createElement("div");
-    sub.className = "switcher-item-sub";
-    sub.textContent = s.game_name ? `${s.game_name}・${s.title || ""}` : (s.title || "配信へ切替");
-    btn.appendChild(top);
-    btn.appendChild(sub);
+
+    const thumbWrap = document.createElement("div"); thumbWrap.className = "switcher-thumb-wrap";
+    const thumb = document.createElement("img"); thumb.className = "switcher-thumb";
+    thumb.src = s.thumbnail_url ? buildThumbnailUrl(s.thumbnail_url, 320, 180) : `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(login)}-320x180.jpg`;
+    thumb.alt = s.user_name || login; thumb.loading = "lazy";
+    thumbWrap.appendChild(thumb);
+    const badge = document.createElement("div"); badge.className = "switcher-viewer-badge";
+    badge.innerHTML = `<span class="viewer-dot"></span>${s.isFallback ? "LIVE" : formatViewerCount(s.viewer_count)}`;
+    thumbWrap.appendChild(badge);
+
+    const meta = document.createElement("div"); meta.className = "switcher-meta";
+    const userRow = document.createElement("div"); userRow.className = "switcher-user-row";
+    if (s.profile_image_url) {
+      const av = document.createElement("img"); av.className = "switcher-avatar"; av.src = s.profile_image_url; av.alt = "";
+      userRow.appendChild(av);
+    }
+    const nameEl = document.createElement("span"); nameEl.className = "switcher-user-name"; nameEl.textContent = s.user_name || login;
+    userRow.appendChild(nameEl);
+    const titleEl = document.createElement("div"); titleEl.className = "switcher-title-text"; titleEl.textContent = s.title || "ライブ配信中";
+    const gameEl = document.createElement("div"); gameEl.className = "switcher-game-text"; gameEl.textContent = s.game_name || "";
+    meta.appendChild(userRow); meta.appendChild(titleEl); if (s.game_name) meta.appendChild(gameEl);
+    if (Array.isArray(s.tags) && s.tags.length > 0) {
+      const tagRow = document.createElement("div"); tagRow.className = "tag-row";
+      s.tags.slice(0, 2).forEach((t) => { const pill = document.createElement("span"); pill.className = "tag-pill"; pill.textContent = t; tagRow.appendChild(pill); });
+      meta.appendChild(tagRow);
+    }
+
+    btn.appendChild(thumbWrap); btn.appendChild(meta);
+
+    let switchedOnce = false;
     const handleSelect = (e) => {
-      e.preventDefault();
+      if (switchedOnce) return;
+      switchedOnce = true;
+      setTimeout(() => { switchedOnce = false; }, 450);
       e.stopPropagation();
       switchChannelSeamless(login, {
         displayName: s.user_name || login,
-        subText: s.isFallback
-          ? "Twitch Custom Player"
-          : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
+        subText: s.isFallback ? "Twitch Custom Player" : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
       });
     };
+    btn.addEventListener("pointerup", handleSelect);
     btn.addEventListener("click", handleSelect);
     followingSwitcherList.appendChild(btn);
   }
@@ -1051,34 +649,29 @@ async function renderFollowingSwitcher({ force = false } = {}) {
 async function toggleFollowingSwitcher() {
   if (!isLandscape) return;
   if (switcherOpen) { closeFollowingSwitcher(); showOverlayControls(true); return; }
-  switcherOpen = true;
-  clearTimeout(addonAutoHideTimer);
-  followingSwitcherPopover.hidden = false;
-  followingSwitcherPopover.classList.remove("is-hidden");
+  switcherOpen = true; clearTimeout(addonAutoHideTimer);
+  followingSwitcherPopover.hidden = false; followingSwitcherPopover.classList.remove("is-hidden");
   await renderFollowingSwitcher({ force: false });
 }
 
 async function switchChannelSeamless(channelRaw, meta = {}) {
-  const ch = normalizeChannel(channelRaw);
-  if (!ch) return;
+  const ch = normalizeChannel(channelRaw); if (!ch) return;
   const keepLandscape = isLandscape;
   closeFollowingSwitcher();
   playerChannelName.textContent = meta.displayName || ch;
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
   if (settings.clearOnSwitch !== false) clearAllDanmaku();
+
+  twitchPlayer = null;
+  playerReady = false;
   currentChannel = "";
   activePlayerChannel = "";
   activeChatChannel = "";
+
   await loadChannel(ch, { forceReload: true });
-  if (keepLandscape && !isLandscape) {
-    enterLandscape();
-  } else if (isLandscape) {
-    syncOrientationMode();
-    syncAddonVisibility();
-    recalcDanmakuMetrics();
-    if (settings.enabled) connectIRC(ch);
-  }
+  if (keepLandscape && !isLandscape) enterLandscape();
+  else if (isLandscape) { syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); if (settings.enabled) connectIRC(ch); }
   showOverlayControls(true);
 }
 
@@ -1094,169 +687,82 @@ function waitForTwitchSdk(timeoutMs = 6000) {
     }, 150);
   });
 }
-
 function buildDirectChatFallback(channel) {
-  const parents = [PARENT_DOMAIN];
-  if (PARENT_DOMAIN !== "localhost") parents.push("localhost");
-  const parentParams = parents.map((p) => `parent=${encodeURIComponent(p)}`).join("&");
-  return `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?${parentParams}&darkpopout`;
+  const parents = [PARENT_DOMAIN]; if (PARENT_DOMAIN !== "localhost") parents.push("localhost");
+  return `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?${parents.map((p) => `parent=${encodeURIComponent(p)}`).join("&")}&darkpopout`;
 }
 
-let channelLoadSeq = 0;
-let activeChatChannel = "";
-let activePlayerChannel = "";
+let channelLoadSeq = 0, activeChatChannel = "", activePlayerChannel = "";
 
 function createTwitchPlayerInstance(channel) {
-  playerReady = false;
-  activePlayerChannel = channel;
-  playerBox.innerHTML = "";
-
-  twitchPlayer = new window.Twitch.Player("twitch-player", {
-    width: "100%",
-    height: "100%",
-    channel,
-    parent: [PARENT_DOMAIN],
-    autoplay: true,
-    muted: false
-  });
-
+  playerReady = false; activePlayerChannel = channel; playerBox.innerHTML = "";
+  twitchPlayer = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", channel, parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
-    const targetCh = pendingChannel || currentChannel || channel;
-    pendingChannel = "";
-    try {
-      if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") {
-        activePlayerChannel = targetCh;
-        twitchPlayer.setChannel(targetCh);
-      }
-      twitchPlayer.play();
-    } catch {}
-    refreshQualitySummary();
-    updateStatsOverlay();
-    syncAddonVisibility();
-    recalcDanmakuMetrics();
+    const targetCh = pendingChannel || currentChannel || channel; pendingChannel = "";
+    try { if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") { activePlayerChannel = targetCh; twitchPlayer.setChannel(targetCh); } twitchPlayer.play(); } catch {}
+    refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
     setStatus(`「${currentChannel || targetCh}」再生準備OK`);
   });
-
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
   twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => { setStatus(`「${currentChannel}」は現在オフラインです。`); });
 }
-
 function syncChatFrameForChannel(channel, force = false) {
   if (!channel) return;
   const nextSrc = buildDirectChatFallback(channel);
   if (!force && activeChatChannel === channel && chatFrame.getAttribute("src") === nextSrc) return;
-  activeChatChannel = channel;
-  chatFrame.src = nextSrc;
+  activeChatChannel = channel; chatFrame.src = nextSrc;
 }
-
 async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) { setStatus("チャンネル名を入力してください。"); return; }
-
   const seq = ++channelLoadSeq;
   const isSameChannel = (channel === currentChannel) && !forceReload;
-
   if (channel !== currentChannel) {
-    currentRoomId = "";
-    thirdPartyLoadedRoomId = "";
-    thirdPartyEmotes = new Map();
-    lastValidFps = null;
-    lastValidLatency = null;
-    pendingChannel = "";
+    currentRoomId = ""; thirdPartyLoadedRoomId = ""; thirdPartyEmotes = new Map();
+    lastValidFps = null; lastValidLatency = null; pendingChannel = "";
     if (settings.clearOnSwitch !== false) clearAllDanmaku();
   }
-
-  currentChannel = channel;
-  input.value = channel;
-  syncFavoriteButton();
-  playerPlaceholder.classList.add("is-hidden");
-  chatPlaceholder.classList.add("is-hidden");
-
+  currentChannel = channel; input.value = channel; syncFavoriteButton();
+  playerPlaceholder.classList.add("is-hidden"); chatPlaceholder.classList.add("is-hidden");
   if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
-    syncAddonVisibility();
-    if (isLandscape && settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
-    updateStatsOverlay();
-    setStatus(`「${channel}」再生中`);
-    return;
+    syncAddonVisibility(); if (isLandscape && settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
+    updateStatsOverlay(); setStatus(`「${channel}」再生中`); return;
   }
-
-  syncChatFrameForChannel(channel, forceReload);
-  setStatus(`「${channel}」を読み込み中...`);
-
+  syncChatFrameForChannel(channel, forceReload); setStatus(`「${channel}」を読み込み中...`);
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
-  if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗（通信/拡張機能を確認して再試行）"); return; }
-
+  if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
   if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
-    try {
-      activePlayerChannel = channel;
-      pendingChannel = "";
-      twitchPlayer.setChannel(channel);
-      twitchPlayer.play();
-      if (seq === channelLoadSeq) setStatus(`「${channel}」へ切り替えました。`);
-    } catch {
-      activePlayerChannel = channel;
-      createTwitchPlayerInstance(channel);
-    }
+    try { activePlayerChannel = channel; pendingChannel = ""; twitchPlayer.setChannel(channel); twitchPlayer.play(); if (seq === channelLoadSeq) setStatus(`「${channel}」へ切り替えました。`); }
+    catch { activePlayerChannel = channel; createTwitchPlayerInstance(channel); }
   } else if (twitchPlayer && !playerReady) {
-    pendingChannel = channel;
-    activePlayerChannel = channel;
-    setStatus(`「${channel}」初期化待ち（完了後に自動切替）`);
+    pendingChannel = channel; activePlayerChannel = channel; setStatus(`「${channel}」初期化待ち`);
   } else {
-    activePlayerChannel = channel;
-    createTwitchPlayerInstance(channel);
+    activePlayerChannel = channel; createTwitchPlayerInstance(channel);
   }
-
-  syncAddonVisibility();
-  if (seq === channelLoadSeq && isLandscape && settings.enabled) connectIRC(channel);
+  syncAddonVisibility(); if (seq === channelLoadSeq && isLandscape && settings.enabled) connectIRC(channel);
 }
 
-function getQualityLabel(q) {
-  if (!q) return "自動";
-  if (typeof q === "string") return q === "auto" ? "自動" : q;
-  return q.name || q.group || "自動";
-}
-
+function getQualityLabel(q) { return !q ? "自動" : typeof q === "string" ? (q === "auto" ? "自動" : q) : (q.name || q.group || "自動"); }
 function refreshQualitySummary() {
-  if (!twitchPlayer || !playerReady || typeof twitchPlayer.getQuality !== "function") {
-    summaryQuality.textContent = "自動";
-    return;
-  }
-  try {
-    const q = twitchPlayer.getQuality();
-    summaryQuality.textContent = q === "auto" || !q ? "自動" : q;
-  } catch { summaryQuality.textContent = "自動"; }
+  if (!twitchPlayer || !playerReady || typeof twitchPlayer.getQuality !== "function") { summaryQuality.textContent = "自動"; return; }
+  try { const q = twitchPlayer.getQuality(); summaryQuality.textContent = q === "auto" || !q ? "自動" : q; } catch { summaryQuality.textContent = "自動"; }
 }
-
 function renderQualityList() {
   qualityList.innerHTML = "";
-  let qualities = [];
-  let current = "auto";
-  if (twitchPlayer && playerReady) {
-    try {
-      if (typeof twitchPlayer.getQualities === "function") qualities = twitchPlayer.getQualities() || [];
-      if (typeof twitchPlayer.getQuality === "function") current = twitchPlayer.getQuality() || "auto";
-    } catch {}
-  }
-  if (!Array.isArray(qualities) || qualities.length === 0) {
-    qualities = [{ group: "auto", name: "自動（配信・SDK取得待ち）" }];
-  }
+  let qualities = [], current = "auto";
+  if (twitchPlayer && playerReady) { try { qualities = twitchPlayer.getQualities?.() || []; current = twitchPlayer.getQuality?.() || "auto"; } catch {} }
+  if (!Array.isArray(qualities) || !qualities.length) qualities = [{ group: "auto", name: "自動（配信・SDK取得待ち）" }];
   for (const item of qualities) {
     const group = typeof item === "string" ? item : item.group;
     const label = getQualityLabel(item);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "quality-option-btn";
+    const btn = document.createElement("button"); btn.type = "button"; btn.className = "quality-option-btn";
     if (group === current) btn.classList.add("is-selected");
     btn.textContent = group === current ? `✓ ${label}` : label;
     btn.addEventListener("click", () => {
-      try {
-        if (twitchPlayer && playerReady && typeof twitchPlayer.setQuality === "function") twitchPlayer.setQuality(group);
-        summaryQuality.textContent = label;
-        updateStatsOverlay();
-        setStatus(`画質を「${label}」に変更しました`);
-      } catch { setStatus("画質の変更に失敗しました"); }
+      try { if (twitchPlayer && playerReady) twitchPlayer.setQuality?.(group); summaryQuality.textContent = label; updateStatsOverlay(); setStatus(`画質を「${label}」に変更しました`); }
+      catch { setStatus("画質の変更に失敗しました"); }
       renderQualityList();
     });
     qualityList.appendChild(btn);
@@ -1265,540 +771,201 @@ function renderQualityList() {
 
 // ===== 外部スタンプ =====
 async function loadThirdPartyEmotes(roomId) {
-  if (!roomId || thirdPartyLoadedRoomId === roomId) return;
-  thirdPartyLoadedRoomId = roomId;
-
+  if (!roomId || thirdPartyLoadedRoomId === roomId) return; thirdPartyLoadedRoomId = roomId;
   const map = new Map();
-  const fetchSafe = async (url) => {
-    try {
-      const res = await fetch(url, { cache: "force-cache" });
-      if (!res.ok) return null;
-      return await res.json();
-    } catch { return null; }
-  };
-
-  const [stvGlobal, stvUser] = await Promise.all([
-    fetchSafe("https://7tv.io/v3/emote-sets/global"),
-    fetchSafe(`https://7tv.io/v3/users/twitch/${encodeURIComponent(roomId)}`)
-  ]);
-  const add7tvSet = (emotesArr) => {
-    if (!Array.isArray(emotesArr)) return;
-    for (const em of emotesArr) {
-      const name = em?.name, host = em?.data?.host;
-      if (!name || !host?.url) continue;
-      const files = Array.isArray(host.files) ? host.files : [];
-      const picked = files.find((f) => f.name === "2x.webp") || files.find((f) => f.name === "2x.gif") || files.find((f) => f.name === "2x.avif") || files.find((f) => f.name === "1x.webp") || files[0];
-      if (picked?.name) map.set(name, `https:${host.url}/${picked.name}`);
-    }
-  };
-  add7tvSet(stvGlobal?.emotes);
-  add7tvSet(stvUser?.emote_set?.emotes);
-
-  const [bttvGlobal, bttvUser] = await Promise.all([
-    fetchSafe("https://api.betterttv.net/3/cached/emotes/global"),
-    fetchSafe(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(roomId)}`)
-  ]);
-  const addBttvList = (list) => {
-    if (!Array.isArray(list)) return;
-    for (const em of list) {
-      if (em?.code && em?.id) map.set(em.code, `https://cdn.betterttv.net/emote/${encodeURIComponent(em.id)}/2x`);
-    }
-  };
-  addBttvList(bttvGlobal);
-  addBttvList(bttvUser?.channelEmotes);
-  addBttvList(bttvUser?.sharedEmotes);
-
-  const ffzRoom = await fetchSafe(`https://api.frankerfacez.com/v1/room/id/${encodeURIComponent(roomId)}`);
-  const sets = ffzRoom?.sets;
-  if (sets && typeof sets === "object") {
-    for (const setObj of Object.values(sets)) {
-      const emoticons = setObj?.emoticons;
-      if (!Array.isArray(emoticons)) continue;
-      for (const em of emoticons) {
-        const urls = em?.urls;
-        const url = urls?.["2"] || urls?.["1"] || urls?.["4"];
-        if (em?.name && url) map.set(em.name, url.startsWith("http") ? url : `https:${url}`);
-      }
-    }
-  }
+  const fetchSafe = async (u) => { try { const r = await fetch(u, { cache: "force-cache" }); return r.ok ? await r.json() : null; } catch { return null; } };
+  const [stvG, stvU] = await Promise.all([fetchSafe("https://7tv.io/v3/emote-sets/global"), fetchSafe(`https://7tv.io/v3/users/twitch/${encodeURIComponent(roomId)}`)]);
+  const add7 = (arr) => { if (!Array.isArray(arr)) return; for (const em of arr) { const n = em?.name, h = em?.data?.host; if (!n || !h?.url) continue; const f = Array.isArray(h.files) ? h.files : []; const p = f.find((x)=>x.name==="2x.webp") || f.find((x)=>x.name==="2x.gif") || f[0]; if (p?.name) map.set(n, `https:${h.url}/${p.name}`); } };
+  add7(stvG?.emotes); add7(stvU?.emote_set?.emotes);
+  const [bG, bU] = await Promise.all([fetchSafe("https://api.betterttv.net/3/cached/emotes/global"), fetchSafe(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(roomId)}`)]);
+  const addB = (l) => { if (!Array.isArray(l)) return; for (const em of l) if (em?.code && em?.id) map.set(em.code, `https://cdn.betterttv.net/emote/${encodeURIComponent(em.id)}/2x`); };
+  addB(bG); addB(bU?.channelEmotes); addB(bU?.sharedEmotes);
+  const ffz = await fetchSafe(`https://api.frankerfacez.com/v1/room/id/${encodeURIComponent(roomId)}`);
+  if (ffz?.sets && typeof ffz.sets === "object") { for (const so of Object.values(ffz.sets)) if (Array.isArray(so?.emoticons)) for (const em of so.emoticons) { const u = em?.urls?.["2"] || em?.urls?.["1"]; if (em?.name && u) map.set(em.name, u.startsWith("http") ? u : `https:${u}`); } }
   thirdPartyEmotes = map;
 }
-
-function parseTagValue(tagsStr, key) {
-  if (!tagsStr) return "";
-  const m = tagsStr.match(new RegExp(`(?:^|;)${key}=([^;]*)`));
-  return m ? m[1] : "";
-}
-
-function parseEmotesTag(tagsStr) {
-  const raw = parseTagValue(tagsStr, "emotes");
-  if (!raw) return [];
+function parseTagValue(t, k) { if (!t) return ""; const m = t.match(new RegExp(`(?:^|;)${k}=([^;]*)`)); return m ? m[1] : ""; }
+function parseEmotesTag(t) {
+  const raw = parseTagValue(t, "emotes"); if (!raw) return [];
   const list = [];
   for (const part of raw.split("/")) {
-    const [emoteId, rangesStr] = part.split(":");
-    if (!emoteId || !rangesStr) continue;
-    for (const r of rangesStr.split(",")) {
-      const [startStr, endStr] = r.split("-");
-      const start = Number(startStr), end = Number(endStr);
-      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) list.push({ id: emoteId, start, end });
-    }
+    const [id, rs] = part.split(":"); if (!id || !rs) continue;
+    for (const r of rs.split(",")) { const [s, e] = r.split("-").map(Number); if (!Number.isNaN(s) && !Number.isNaN(e) && e >= s) list.push({ id, start: s, end: e }); }
   }
-  list.sort((a, b) => a.start - b.start);
-  return list;
+  return list.sort((a, b) => a.start - b.start);
 }
-
 function buildDanmakuBody(text, emotes) {
-  const body = document.createElement("span");
-  body.className = "danmaku-body";
-  const emoteHeight = Math.round(settings.size * Number(settings.emoteScale ?? 1.15));
-
-  const appendTextWithThirdParty = (chunk) => {
-    if (!chunk) return;
-    if (!settings.thirdPartyEmotes || thirdPartyEmotes.size === 0) {
-      body.appendChild(document.createTextNode(chunk));
-      return;
-    }
-    for (const tok of chunk.split(/(\s+)/)) {
-      if (!tok) continue;
-      const url = thirdPartyEmotes.get(tok);
-      if (url) {
-        const img = document.createElement("img");
-        img.className = "danmaku-emote";
-        img.src = url; img.alt = tok; img.decoding = "async";
-        img.style.height = `${emoteHeight}px`;
-        body.appendChild(img);
-      } else body.appendChild(document.createTextNode(tok));
+  const body = document.createElement("span"); body.className = "danmaku-body";
+  const h = Math.round(settings.size * Number(settings.emoteScale ?? 1.15));
+  const addTxt = (c) => {
+    if (!c) return; if (!settings.thirdPartyEmotes || !thirdPartyEmotes.size) { body.appendChild(document.createTextNode(c)); return; }
+    for (const tok of c.split(/(\s+)/)) {
+      const u = thirdPartyEmotes.get(tok);
+      if (u) { const img = document.createElement("img"); img.className = "danmaku-emote"; img.src = u; img.alt = tok; img.style.height = `${h}px`; body.appendChild(img); }
+      else body.appendChild(document.createTextNode(tok));
     }
   };
-
-  if (!emotes || emotes.length === 0) {
-    appendTextWithThirdParty(text);
-    return body;
+  let cur = 0;
+  for (const em of emotes || []) {
+    if (em.start < cur) continue; if (em.start > cur) addTxt(text.slice(cur, em.start));
+    const img = document.createElement("img"); img.className = "danmaku-emote";
+    img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`; img.alt = ""; img.style.height = `${h}px`;
+    body.appendChild(img); cur = em.end + 1;
   }
-
-  let cursor = 0;
-  for (const em of emotes) {
-    if (em.start < cursor) continue;
-    if (em.start > cursor) appendTextWithThirdParty(text.slice(cursor, em.start));
-    const img = document.createElement("img");
-    img.className = "danmaku-emote";
-    img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
-    img.alt = text.slice(em.start, em.end + 1); img.decoding = "async";
-    img.style.height = `${emoteHeight}px`;
-    body.appendChild(img);
-    cursor = em.end + 1;
-  }
-  if (cursor < text.length) appendTextWithThirdParty(text.slice(cursor));
-  return body;
+  if (cur < text.length) addTxt(text.slice(cur)); return body;
 }
 
-// ===== 弾幕エンジン（PC/iOS疑似横画面共通・上から優先レーン・実時間rAF移動） =====
-let danmakuLanes = [];
-let danmakuLaneCount = 10;
-let danmakuStageWidth = 700;
-let danmakuStageHeight = 480;
-let activeDanmakuItems = new Set();
-let danmakuAnimRafId = null;
-let danmakuLastFrameTs = 0;
-let danmakuSeqCounter = 0;
+// ===== 弾幕エンジン =====
+let danmakuLanes = [], danmakuLaneCount = 10, danmakuStageWidth = 700, danmakuStageHeight = 480;
+let activeDanmakuItems = new Set(), danmakuAnimRafId = null, danmakuLastFrameTs = 0, danmakuSeqCounter = 0;
 
 function getDanmakuStageRect() {
-  if (!danmakuLayer) return { width: 700, height: 480, left: 0, right: 700 };
+  if (!danmakuLayer) return { width: 700, height: 480 };
   const rect = danmakuLayer.getBoundingClientRect();
-  // CSS疑似横画面（rotate(90deg)）時は rect.width / rect.height が縦横入れ替わることがあるため
-  // clientWidth / clientHeight を優先し、フォールバックで rect を使う
-  const clientW = danmakuLayer.clientWidth || 0;
-  const clientH = danmakuLayer.clientHeight || 0;
-  const isRotated90 = isLandscape && !window.matchMedia("(orientation: landscape)").matches;
-
-  let width = clientW > 0 ? clientW : (isRotated90 ? rect.height : rect.width);
-  let height = clientH > 0 ? clientH : (isRotated90 ? rect.width : rect.height);
-  if (!Number.isFinite(width) || width < 100) width = window.innerWidth || 700;
-  if (!Number.isFinite(height) || height < 80) height = window.innerHeight || 480;
-  return { width, height, left: rect.left, right: rect.right };
+  const cW = danmakuLayer.clientWidth || 0, cH = danmakuLayer.clientHeight || 0;
+  const rot = isLandscape && !window.matchMedia("(orientation: landscape)").matches;
+  return { width: cW > 0 ? cW : (rot ? rect.height : rect.width) || 700, height: cH > 0 ? cH : (rot ? rect.width : rect.height) || 480 };
 }
-
 function recalcDanmakuMetrics() {
   if (!danmakuLayer) return;
-  const { width, height } = getDanmakuStageRect();
-  danmakuStageWidth = width;
-  danmakuStageHeight = height;
-
-  const fontSize = Math.max(12, Number(settings.size) || 24);
-  const lhMult = Math.max(1.0, Number(settings.lineHeight) || 1.25);
-  const laneHeight = fontSize * lhMult;
-  const density = Math.max(0, Math.min(3, Number(settings.density ?? 3)));
-  const usableRatio = (density + 1) / 4;
-
-  const nextCount = Math.max(1, Math.floor((height * usableRatio) / laneHeight));
-  danmakuLaneCount = nextCount;
-  danmakuLayer.style.setProperty("--width", `${width}px`);
-  danmakuLayer.style.setProperty("--line-height-em", `${lhMult}em`);
-
-  if (danmakuLanes.length < nextCount) {
-    while (danmakuLanes.length < nextCount) {
-      danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0 });
-    }
-  } else if (danmakuLanes.length > nextCount) {
-    danmakuLanes = danmakuLanes.slice(0, nextCount);
-  }
+  const { width, height } = getDanmakuStageRect(); danmakuStageWidth = width; danmakuStageHeight = height;
+  const fs = Math.max(12, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / (fs * lh)));
+  while (danmakuLanes.length < danmakuLaneCount) danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0 });
+  if (danmakuLanes.length > danmakuLaneCount) danmakuLanes = danmakuLanes.slice(0, danmakuLaneCount);
 }
-
-function pickDanmakuLane(itemWidth, speedPxPerSec, nowMs) {
+function pickDanmakuLane(w, spd, now) {
   if (danmakuLanes.length !== danmakuLaneCount) recalcDanmakuMetrics();
-  const minGapPx = Math.max(28, (Number(settings.size) || 24) * 1.15);
-  const stageW = danmakuStageWidth;
-
-  // 1. 上（0）から順に「今の弾幕が追いつかないか」をチェックして最上段を選ぶ
-  for (let i = 0; i < danmakuLanes.length; i++) {
-    const lane = danmakuLanes[i];
-    if (nowMs >= lane.freeAt) {
-      return i;
-    }
-  }
-
-  // 2. どこも空いていない場合、前弾幕より遅い弾幕が同じ段に入ると重なるので、
-  //    「追いつきにくい段（最下段に近い空き待ち最小）」をフォールバックで選ぶ
-  let bestIdx = danmakuLanes.length - 1;
-  let bestFreeAt = Infinity;
-  for (let i = 0; i < danmakuLanes.length; i++) {
-    const lane = danmakuLanes[i];
-    if (lane.lastSpeed > 0 && speedPxPerSec > lane.lastSpeed) {
-      // 速い弾幕は少し余裕が必要
-      const adjusted = lane.freeAt + minGapPx / Math.max(60, lane.lastSpeed);
-      if (adjusted < bestFreeAt) {
-        bestFreeAt = adjusted;
-        bestIdx = i;
-      }
-    } else if (lane.freeAt < bestFreeAt) {
-      bestFreeAt = lane.freeAt;
-      bestIdx = i;
-    }
-  }
-  return bestIdx;
+  for (let i = 0; i < danmakuLanes.length; i++) if (now >= danmakuLanes[i].freeAt) return i;
+  let best = danmakuLanes.length - 1, bestT = Infinity;
+  for (let i = 0; i < danmakuLanes.length; i++) if (danmakuLanes[i].freeAt < bestT) { bestT = danmakuLanes[i].freeAt; best = i; }
+  return best;
 }
-
 function ensureDanmakuLoop() {
   if (danmakuAnimRafId !== null) return;
   danmakuLastFrameTs = performance.now();
-
   const step = (now) => {
-    if (!isLandscape || activeDanmakuItems.size === 0) {
-      danmakuAnimRafId = null;
-      return;
-    }
-    const dtSec = Math.min(0.05, Math.max(0, (now - danmakuLastFrameTs) / 1000));
-    danmakuLastFrameTs = now;
-
-    const stageW = danmakuStageWidth;
+    if (!isLandscape || !activeDanmakuItems.size) { danmakuAnimRafId = null; return; }
+    const dt = Math.min(0.05, Math.max(0, (now - danmakuLastFrameTs) / 1000)); danmakuLastFrameTs = now;
+    const sw = danmakuStageWidth;
     for (const item of Array.from(activeDanmakuItems)) {
-      if (!item.el.isConnected) {
-        activeDanmakuItems.delete(item);
-        continue;
-      }
-      // 速度カーブ
-      let speedFactor = 1;
+      if (!item.el.isConnected) { activeDanmakuItems.delete(item); continue; }
+      let f = 1;
       if (item.easing === "curve" || item.easing === "exitFast") {
-        const totalDist = stageW + item.width;
-        const progress = totalDist > 0 ? Math.min(1, Math.max(0, (stageW - item.x) / totalDist)) : 0;
-        if (item.easing === "curve") {
-          // 端（入る瞬間・出る瞬間）が速く、中盤は普通〜ゆったり
-          const edge = Math.abs(progress - 0.5) * 2; // 0(中央) .. 1(端)
-          speedFactor = 0.85 + 0.65 * Math.pow(edge, 2.2);
-        } else {
-          // 前半〜中盤は普通に流れて、出る瞬間（後半）だけ加速
-          speedFactor = progress < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((progress - 0.6) / 0.4, 2);
-        }
+        const p = Math.min(1, Math.max(0, (sw - item.x) / (sw + item.width)));
+        f = item.easing === "curve" ? 0.85 + 0.65 * Math.pow(Math.abs(p - 0.5) * 2, 2.2) : (p < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((p - 0.6) / 0.4, 2));
       }
-
-      item.x -= item.speedPxPerSec * speedFactor * dtSec;
+      item.x -= item.speedPxPerSec * f * dt;
       item.el.style.transform = `translate3d(${item.x.toFixed(1)}px, 0, 0)`;
-
-      // 完全に左端から抜けたか、安全上限を超えたら削除
-      if (item.x <= -item.width - 24 || (now - item.createdAt) > item.maxLifeMs) {
-        item.el.remove();
-        activeDanmakuItems.delete(item);
-      }
+      if (item.x <= -item.width - 24 || now - item.createdAt > item.maxLifeMs) { item.el.remove(); activeDanmakuItems.delete(item); }
     }
-
-    if (activeDanmakuItems.size > 0) {
-      danmakuAnimRafId = requestAnimationFrame(step);
-    } else {
-      danmakuAnimRafId = null;
-    }
+    danmakuAnimRafId = activeDanmakuItems.size ? requestAnimationFrame(step) : null;
   };
-
   danmakuAnimRafId = requestAnimationFrame(step);
 }
-
 function clearAllDanmaku() {
-  if (danmakuLayer) danmakuLayer.innerHTML = "";
-  activeDanmakuItems.clear();
-  danmakuLanes = [];
-  recalcDanmakuMetrics();
-  if (danmakuAnimRafId !== null) {
-    cancelAnimationFrame(danmakuAnimRafId);
-    danmakuAnimRafId = null;
-  }
+  if (danmakuLayer) danmakuLayer.innerHTML = ""; activeDanmakuItems.clear(); danmakuLanes = []; recalcDanmakuMetrics();
+  if (danmakuAnimRafId !== null) { cancelAnimationFrame(danmakuAnimRafId); danmakuAnimRafId = null; }
 }
-
-function isOverMaxChars(text) {
-  const limit = Number(settings.maxChars) || 0;
-  return limit > 0 && Array.from(text).length > limit;
-}
-
-function isBlockedByNG(text) {
+function isOverMaxChars(t) { const l = Number(settings.maxChars) || 0; return l > 0 && Array.from(t).length > l; }
+function isBlockedByNG(t) {
   if (!settings.ngWords) return false;
-  const tokens = settings.ngWords.split(",").map((w) => w.trim()).filter(Boolean);
-  const lower = text.toLowerCase();
-  for (const tok of tokens) {
+  const lo = t.toLowerCase();
+  for (const tok of settings.ngWords.split(",").map((w) => w.trim()).filter(Boolean)) {
     if (tok.startsWith("/") && tok.lastIndexOf("/") > 0) {
-      const lastSlash = tok.lastIndexOf("/");
-      const pattern = tok.slice(1, lastSlash);
-      const flags = tok.slice(lastSlash + 1);
-      try {
-        const re = new RegExp(pattern, flags);
-        if (re.test(text)) return true;
-        continue;
-      } catch {}
+      try { if (new RegExp(tok.slice(1, tok.lastIndexOf("/")), tok.slice(tok.lastIndexOf("/") + 1)).test(t)) return true; continue; } catch {}
     }
-    if (lower.includes(tok.toLowerCase())) return true;
+    if (lo.includes(tok.toLowerCase())) return true;
   }
   return false;
 }
-
 function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}) {
   if (!isLandscape || !settings.enabled || !text || !danmakuLayer) return;
   if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return;
-
   recalcDanmakuMetrics();
-  const stageW = danmakuStageWidth;
-  const baseDuration = Math.max(2, Math.min(20, Number(settings.speed) || 7));
-  const fontSize = Math.max(12, Number(settings.size) || 24);
-  const lhMult = Math.max(1.0, Number(settings.lineHeight) || 1.25);
-
-  const el = document.createElement("div");
-  el.className = "danmaku-item";
-  el.dataset.seq = String(++danmakuSeqCounter);
-  if (settings.shadow) el.classList.add("has-shadow");
-  if (settings.stroke) el.classList.add("has-stroke");
-
-  el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`);
-  el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
-  el.style.fontSize = `${fontSize}px`;
-  el.style.lineHeight = `${lhMult}`;
-  el.style.fontWeight = String(settings.fontWeight || "700");
-  el.style.fontFamily = FONT_STACKS[settings.fontFamily] || FONT_STACKS.system;
-  el.style.opacity = `${(settings.opacity ?? 85) / 100}`;
+  const sw = danmakuStageWidth, dur0 = Math.max(2, Math.min(20, Number(settings.speed) || 7));
+  const fs = Math.max(12, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  const el = document.createElement("div"); el.className = "danmaku-item"; el.dataset.seq = String(++danmakuSeqCounter);
+  if (settings.shadow) el.classList.add("has-shadow"); if (settings.stroke) el.classList.add("has-stroke");
+  el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`); el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
+  el.style.fontSize = `${fs}px`; el.style.lineHeight = `${lh}`; el.style.fontWeight = String(settings.fontWeight || "700");
+  el.style.fontFamily = FONT_STACKS[settings.fontFamily] || FONT_STACKS.system; el.style.opacity = `${(settings.opacity ?? 85) / 100}`;
   el.style.color = settings.textColor || "#ffffff";
-
-  if (settings.showUsername && username) {
-    const uEl = document.createElement("span");
-    uEl.className = "danmaku-username";
-    uEl.textContent = `${username}:`;
-    if (color) uEl.style.color = color;
-    el.appendChild(uEl);
-  }
-
-  const bodyEl = buildDanmakuBody(text, emotes);
-  el.appendChild(bodyEl);
-
-  // 画面外で幅を正確に測る（iOS回転時のクリップ・折り返し防止）
-  el.style.left = "0px";
-  el.style.top = "0px";
-  el.style.right = "auto";
-  el.style.transform = `translate3d(${stageW}px, 0, 0)`;
-  el.style.visibility = "hidden";
+  if (settings.showUsername && username) { const u = document.createElement("span"); u.className = "danmaku-username"; u.textContent = `${username}:`; if (color) u.style.color = color; el.appendChild(u); }
+  el.appendChild(buildDanmakuBody(text, emotes));
+  el.style.left = "0px"; el.style.top = "0px"; el.style.transform = `translate3d(${sw}px, 0, 0)`; el.style.visibility = "hidden";
   danmakuLayer.appendChild(el);
-
-  const measuredWidth = Math.max(40, el.offsetWidth || el.getBoundingClientRect().width || 120);
-
-  // 基準速度（例: 7秒で画面幅を通過）を基本とし、長文補正モード時はわずかにだけ余裕を持たせる
-  const lengthRatio = settings.timingMode === "fixed" ? 0 : Math.min(0.45, measuredWidth / Math.max(300, stageW * 2.2));
-  const durationSec = baseDuration * (1 + lengthRatio);
-  const totalDistance = stageW + measuredWidth;
-  const speedPxPerSec = totalDistance / durationSec;
-
-  const nowMs = performance.now();
-  const laneIdx = pickDanmakuLane(measuredWidth, speedPxPerSec, nowMs);
-  const topPx = Math.round(laneIdx * fontSize * lhMult);
-
-  // レーン占有時間：尾部が右端から完全に抜ける＋安全マージン
-  const minGapPx = Math.max(36, fontSize * 1.4);
-  const tailClearSec = (measuredWidth + minGapPx) / Math.max(40, speedPxPerSec);
-  const lane = danmakuLanes[laneIdx] || { freeAt: 0, lastSpeed: 0, lastWidth: 0 };
-  lane.freeAt = nowMs + tailClearSec * 1000;
-  lane.lastSpeed = speedPxPerSec;
-  lane.lastWidth = measuredWidth;
-  danmakuLanes[laneIdx] = lane;
-
-  el.style.top = `${topPx}px`;
-  el.style.visibility = "visible";
-
-  const item = {
-    el,
-    x: stageW,
-    width: measuredWidth,
-    speedPxPerSec,
-    easing: (settings.easing === "curve" || settings.easing === "exitFast") ? settings.easing : "linear",
-    createdAt: nowMs,
-    maxLifeMs: Math.ceil((durationSec + 4) * 1000)
-  };
-  activeDanmakuItems.add(item);
+  const mw = Math.max(40, el.offsetWidth || 120);
+  const dur = dur0 * (1 + (settings.timingMode === "fixed" ? 0 : Math.min(0.45, mw / Math.max(300, sw * 2.2))));
+  const spd = (sw + mw) / dur, now = performance.now(), idx = pickDanmakuLane(mw, spd, now);
+  danmakuLanes[idx] = { freeAt: now + ((mw + Math.max(36, fs * 1.4)) / Math.max(40, spd)) * 1000, lastSpeed: spd, lastWidth: mw };
+  el.style.top = `${Math.round(idx * fs * lh)}px`; el.style.visibility = "visible";
+  activeDanmakuItems.add({ el, x: sw, width: mw, speedPxPerSec: spd, easing: settings.easing || "linear", createdAt: now, maxLifeMs: Math.ceil((dur + 4) * 1000) });
   ensureDanmakuLoop();
 }
 
 // ===== 匿名IRC接続 =====
-function disconnectIRC() {
-  ircConnected = false;
-  if (ircSocket) {
-    try { ircSocket.close(); } catch {}
-    ircSocket = null;
-  }
-  updateStatsOverlay();
-}
-
+function disconnectIRC() { ircConnected = false; if (ircSocket) { try { ircSocket.close(); } catch {} ircSocket = null; } updateStatsOverlay(); }
 function connectIRC(channel, { showStatus = true } = {}) {
-  disconnectIRC();
-  if (!channel) return;
-
-  const nick = `justinfan${Math.floor(10000 + Math.random() * 89999)}`;
-  const ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
-  ircSocket = ws;
-
+  disconnectIRC(); if (!channel) return;
+  const ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443"); ircSocket = ws;
   ws.addEventListener("open", () => {
-    ircConnected = true;
-    ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands");
-    ws.send("PASS SCHMOOPIIE");
-    ws.send(`NICK ${nick}`);
-    ws.send(`JOIN #${channel}`);
-    updateStatsOverlay();
-    if (showStatus) setStatus(`「${channel}」横画面＋弾幕接続中`);
+    ircConnected = true; ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands"); ws.send("PASS SCHMOOPIIE");
+    ws.send(`NICK justinfan${Math.floor(10000 + Math.random() * 89999)}`); ws.send(`JOIN #${channel}`);
+    updateStatsOverlay(); if (showStatus) setStatus(`「${channel}」横画面＋弾幕接続中`);
   });
-
-  ws.addEventListener("message", (event) => {
-    for (const line of String(event.data).split("\r\n")) {
-      if (!line) continue;
-      if (line.startsWith("PING ")) { ws.send(line.replace("PING", "PONG")); continue; }
+  ws.addEventListener("message", (ev) => {
+    for (const line of String(ev.data).split("\r\n")) {
+      if (!line) continue; if (line.startsWith("PING ")) { ws.send(line.replace("PING", "PONG")); continue; }
       if (line.includes(" PRIVMSG #")) {
         let tagsStr = "", rest = line;
-        if (rest.startsWith("@")) {
-          const sp = rest.indexOf(" ");
-          if (sp !== -1) { tagsStr = rest.slice(1, sp); rest = rest.slice(sp + 1); }
-        }
-        const roomId = parseTagValue(tagsStr, "room-id");
-        if (roomId && roomId !== currentRoomId) {
-          currentRoomId = roomId;
-          loadThirdPartyEmotes(roomId);
-        }
-        const displayName = parseTagValue(tagsStr, "display-name");
-        const color = parseTagValue(tagsStr, "color");
-        const idx = rest.indexOf(" PRIVMSG #");
-        if (idx === -1) continue;
-        const after = rest.slice(idx);
-        const msgStart = after.indexOf(" :");
-        if (msgStart !== -1) {
-          spawnDanmaku(after.slice(msgStart + 2).trim(), parseEmotesTag(tagsStr), {
-            username: displayName,
-            color
-          });
-        }
+        if (rest.startsWith("@")) { const sp = rest.indexOf(" "); if (sp !== -1) { tagsStr = rest.slice(1, sp); rest = rest.slice(sp + 1); } }
+        const rid = parseTagValue(tagsStr, "room-id"); if (rid && rid !== currentRoomId) { currentRoomId = rid; loadThirdPartyEmotes(rid); }
+        const idx = rest.indexOf(" PRIVMSG #"); if (idx === -1) continue;
+        const ms = rest.slice(idx).indexOf(" :");
+        if (ms !== -1) spawnDanmaku(rest.slice(idx + ms + 2).trim(), parseEmotesTag(tagsStr), { username: parseTagValue(tagsStr, "display-name"), color: parseTagValue(tagsStr, "color") });
       }
     }
   });
-
-  ws.addEventListener("close", () => {
-    if (ircSocket === ws) {
-      ircSocket = null;
-      ircConnected = false;
-      updateStatsOverlay();
-    }
-  });
+  ws.addEventListener("close", () => { if (ircSocket === ws) { ircSocket = null; ircConnected = false; updateStatsOverlay(); } });
 }
 
 // ===== 詳細診断 =====
-function diagnosticSafeCall(fn) { try { return fn(); } catch (e) { return { error: String(e && e.message || e) }; } }
-function diagnosticJson(value) {
-  try { return JSON.stringify(value, (k, v) => typeof v === "function" ? `[function ${v.name || "anonymous"}]` : v instanceof Error ? { name: v.name, message: v.message } : v, 2); } catch (e) { return String(value); }
-}
-function diagnosticMediaTypeSupport() {
-  const video = document.createElement("video");
-  const types = ['application/vnd.apple.mpegurl','application/x-mpegURL','video/mp4; codecs="avc1.42E01E"','video/mp4; codecs="avc1.64002A"','video/mp4; codecs="hvc1.1.6.L93.B0"','video/mp4; codecs="hev1.1.6.L93.B0"','video/mp4; codecs="vp09.00.10.08"','video/webm; codecs="vp9"','video/webm; codecs="av01.0.04M.08"','audio/mp4; codecs="mp4a.40.2"'];
-  return Object.fromEntries(types.map(t => [t, diagnosticSafeCall(() => video.canPlayType(t))]));
-}
-async function diagnosticDecodeCapabilities() {
-  if (!navigator.mediaCapabilities?.decodingInfo) return "MediaCapabilities.decodingInfo: 非対応";
-  const configs = [
-    { name:"H.264 1080p60", type:"file", video:{contentType:'video/mp4; codecs="avc1.64002A"', width:1920,height:1080,bitrate:6000000,framerate:60}},
-    { name:"H.264 720p60", type:"file", video:{contentType:'video/mp4; codecs="avc1.4D4020"', width:1280,height:720,bitrate:3500000,framerate:60}},
-    { name:"HEVC 1080p60", type:"file", video:{contentType:'video/mp4; codecs="hvc1.1.6.L93.B0"', width:1920,height:1080,bitrate:8000000,framerate:60}},
-    { name:"VP9 1080p60", type:"file", video:{contentType:'video/webm; codecs="vp09.00.10.08"', width:1920,height:1080,bitrate:6000000,framerate:60}},
-    { name:"AV1 1080p60", type:"file", video:{contentType:'video/mp4; codecs="av01.0.04M.08"', width:1920,height:1080,bitrate:6000000,framerate:60}}
-  ];
-  const out = {};
-  for (const c of configs) {
-    try { const r = await navigator.mediaCapabilities.decodingInfo(c); out[c.name] = { supported:r.supported, smooth:r.smooth, powerEfficient:r.powerEfficient }; }
-    catch (e) { out[c.name] = { error:String(e.message || e) }; }
-  }
-  return out;
-}
+function diagnosticSafeCall(fn) { try { return fn(); } catch (e) { return { error: String(e?.message || e) }; } }
+function diagnosticJson(v) { try { return JSON.stringify(v, null, 2); } catch { return String(v); } }
 async function runAdvancedPlaybackDiagnostics() {
   if (!diagnosticsStatus || !diagnosticsOutput) return;
   runDiagnosticsBtn.disabled = true; copyDiagnosticsBtn.disabled = true;
-  diagnosticsStatus.textContent = "診断中… 再生統計を複数回サンプリングしています。";
-  const started = new Date(), nav = navigator;
-  const sampleStats = [];
-  for (let i=0;i<5;i++) {
-    const sample = { at:new Date().toISOString(), ready:playerReady, channel:currentChannel || "" };
-    if (twitchPlayer && playerReady) {
-      sample.quality = diagnosticSafeCall(()=>twitchPlayer.getQuality?.() ?? null);
-      sample.qualities = diagnosticSafeCall(()=>twitchPlayer.getQualities?.() ?? null);
-      sample.stats = diagnosticSafeCall(()=>twitchPlayer.getPlaybackStats?.() ?? null);
-      sample.paused = diagnosticSafeCall(()=>twitchPlayer.isPaused?.() ?? null);
-      sample.muted = diagnosticSafeCall(()=>twitchPlayer.getMuted?.() ?? null);
-      sample.volume = diagnosticSafeCall(()=>twitchPlayer.getVolume?.() ?? null);
-    } else sample.note = "Twitch Player未READY";
-    sampleStats.push(sample);
-    await new Promise(r=>setTimeout(r,1200));
+  diagnosticsStatus.textContent = "診断中…";
+  const samples = [];
+  for (let i = 0; i < 5; i++) {
+    samples.push({ at: new Date().toISOString(), ready: playerReady, channel: currentChannel || "", stats: twitchPlayer && playerReady ? diagnosticSafeCall(() => twitchPlayer.getPlaybackStats?.() ?? null) : null });
+    await new Promise((r) => setTimeout(r, 1200));
   }
-  const report = {
-    reportTitle:"Twitch Custom Player 詳細再生環境診断",
-    app:{version:APP_VERSION,channel:currentChannel || null,parentOrigin:location.origin,startedAt:started.toISOString(),finishedAt:new Date().toISOString()},
-    browser:{userAgent:nav.userAgent,platform:nav.platform,language:nav.language,hardwareConcurrency:nav.hardwareConcurrency,maxTouchPoints:nav.maxTouchPoints},
-    display:{screen:{width:screen.width,height:screen.height},inner:{width:innerWidth,height:innerHeight},devicePixelRatio,orientation:screen.orientation?.type || "不明"},
-    platformCapabilities:{hlsCanPlayType:diagnosticMediaTypeSupport(),mediaCapabilities:await diagnosticDecodeCapabilities()},
-    twitchSDK:{loaded:!!window.Twitch,playerExists:!!twitchPlayer,ready:playerReady,samples:sampleStats}
-  };
-  latestDiagnosticsText = diagnosticJson(report);
-  diagnosticsOutput.textContent = latestDiagnosticsText;
-  diagnosticsStatus.textContent = "診断完了。";
+  latestDiagnosticsText = diagnosticJson({ app: { version: APP_VERSION, channel: currentChannel || null }, ua: navigator.userAgent, samples });
+  diagnosticsOutput.textContent = latestDiagnosticsText; diagnosticsStatus.textContent = "診断完了。";
   copyDiagnosticsBtn.disabled = false; runDiagnosticsBtn.disabled = false;
 }
 async function copyAdvancedDiagnostics() {
   if (!latestDiagnosticsText) return;
-  try { await navigator.clipboard.writeText(latestDiagnosticsText); diagnosticsStatus.textContent = "診断結果をコピーしました。"; }
-  catch { diagnosticsStatus.textContent = "自動コピーできません。結果欄を長押ししてコピーしてください。"; }
+  try { await navigator.clipboard.writeText(latestDiagnosticsText); diagnosticsStatus.textContent = "コピーしました。"; }
+  catch { diagnosticsStatus.textContent = "結果欄を長押ししてコピーしてください。"; }
 }
 
 function showSettingsView(viewName) {
-  viewMain.hidden = viewName !== "main";
-  viewQuality.hidden = viewName !== "quality";
-  viewStats.hidden = viewName !== "stats";
-  viewDanmaku.hidden = viewName !== "danmaku";
-  viewDiagnostics.hidden = viewName !== "diagnostics";
-  settingsBackBtn.hidden = viewName === "main";
-  if (viewName === "main") { settingsTitle.textContent = "設定"; refreshQualitySummary(); syncSettingsUI(); syncStatsUI(); }
-  else if (viewName === "quality") { settingsTitle.textContent = "画質選択"; renderQualityList(); }
-  else if (viewName === "stats") { settingsTitle.textContent = "情報オーバーレイ"; syncStatsUI(); }
-  else if (viewName === "danmaku") { settingsTitle.textContent = "弾幕設定"; }
-  else if (viewName === "diagnostics") { settingsTitle.textContent = "詳細な再生環境診断"; }
+  viewMain.hidden = viewName !== "main"; viewQuality.hidden = viewName !== "quality"; viewStats.hidden = viewName !== "stats";
+  viewDanmaku.hidden = viewName !== "danmaku"; viewDiagnostics.hidden = viewName !== "diagnostics"; settingsBackBtn.hidden = viewName === "main";
+  settingsTitle.textContent = viewName === "quality" ? "画質選択" : viewName === "stats" ? "情報オーバーレイ" : viewName === "danmaku" ? "弾幕設定" : viewName === "diagnostics" ? "詳細な再生環境診断" : "設定";
+  if (viewName === "main") { refreshQualitySummary(); syncSettingsUI(); syncStatsUI(); }
+  else if (viewName === "quality") renderQualityList();
+  else if (viewName === "stats") syncStatsUI();
 }
 
 function openSettingsModal(initialView = "main") {
   closeFollowingSwitcher();
   syncSettingsUI(); syncStatsUI(); refreshQualitySummary(); showSettingsView(initialView);
-  if (isLandscape && landscapeOverlay && settingsModal.parentElement !== landscapeOverlay) {
-    landscapeOverlay.appendChild(settingsModal);
+  if (isLandscape && landscapeStage && settingsModal.parentElement !== landscapeStage) {
+    landscapeStage.appendChild(settingsModal);
   } else if (!isLandscape && settingsModal.parentElement !== document.body) {
     document.body.appendChild(settingsModal);
   }
@@ -1806,114 +973,57 @@ function openSettingsModal(initialView = "main") {
   settingsModal.hidden = false;
   clearTimeout(addonAutoHideTimer);
 }
-
-function closeSettingsModal() {
-  settingsModal.hidden = true;
-  showOverlayControls(isLandscape);
-}
+function closeSettingsModal() { settingsModal.hidden = true; showOverlayControls(isLandscape); }
 
 function syncOrientationMode() {
-  if (!isLandscape) {
-    landscapeOverlay.classList.remove("is-os-landscape");
-    settingsModal.classList.remove("is-landscape");
-    return;
-  }
+  if (!isLandscape) { landscapeOverlay.classList.remove("is-os-landscape"); settingsModal.classList.remove("is-landscape"); return; }
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
-  if (!settingsModal.hidden) settingsModal.classList.toggle("is-landscape", !osIsLandscape);
-  recalcDanmakuMetrics();
-}
-
-function enterLandscape() {
-  const channel = normalizeChannel(currentChannel || input.value);
-  isLandscape = true;
-  landscapeSlot.appendChild(playerContainer);
-  landscapeOverlay.hidden = false;
-  document.body.style.overflow = "hidden";
-  syncOrientationMode();
-  syncAddonVisibility();
-  recalcDanmakuMetrics();
-  showOverlayControls(true);
-
-  if (channel) {
-    if (channel !== currentChannel) loadChannel(channel);
-    else if (settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
-  } else setStatus("全画面中（チャンネル未指定：弾幕テストは可能）");
-}
-
-function exitLandscape() {
-  isLandscape = false;
-  closeFollowingSwitcher();
   settingsModal.classList.remove("is-landscape");
-  landscapeOverlay.classList.remove("is-os-landscape");
-  playerWrap.appendChild(playerContainer);
-  landscapeOverlay.hidden = true;
-  document.body.style.overflow = "";
-  clearAllDanmaku();
-  disconnectIRC();
-  syncAddonVisibility();
-  showOverlayControls(false);
+  recalcDanmakuMetrics();
+}
+function enterLandscape() {
+  const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
+  landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
+  syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
+  if (ch) { if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false }); }
+}
+function exitLandscape() {
+  isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
+  if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
+  playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
+  clearAllDanmaku(); disconnectIRC(); syncAddonVisibility(); showOverlayControls(false);
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", () => { syncOrientationMode(); recalcDanmakuMetrics(); });
 
 function findBestVideoForPip() {
-  const candidates = [];
-  if (playerBox) candidates.push(...playerBox.querySelectorAll("video"));
-  for (const frame of (playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [])) {
-    try { if (frame.contentDocument) candidates.push(...frame.contentDocument.querySelectorAll("video")); } catch {}
-  }
-  return candidates.find((v) => typeof v.requestPictureInPicture === "function") || null;
+  const c = [...(playerBox ? playerBox.querySelectorAll("video") : [])];
+  for (const f of (playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [])) { try { if (f.contentDocument) c.push(...f.contentDocument.querySelectorAll("video")); } catch {} }
+  return c.find((v) => typeof v.requestPictureInPicture === "function") || null;
 }
-function syncPipButtonState() {
-  if (hudPipBtn) hudPipBtn.classList.toggle("is-pip-active", Boolean(document.pictureInPictureElement));
-}
+function syncPipButtonState() { if (hudPipBtn) hudPipBtn.classList.toggle("is-pip-active", Boolean(document.pictureInPictureElement)); }
 async function togglePictureInPicture() {
   try {
-    if (document.pictureInPictureElement) {
-      await document.exitPictureInPicture();
-      syncPipButtonState();
-      setStatus("ピクチャインピクチャを終了しました");
-      return;
-    }
-    const videoEl = findBestVideoForPip();
-    if (videoEl && !videoEl.disablePictureInPicture) {
-      await videoEl.requestPictureInPicture();
-      syncPipButtonState();
-      setStatus("ピクチャインピクチャを開始しました");
-      return;
-    }
+    if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
+    const v = findBestVideoForPip();
+    if (v && !v.disablePictureInPicture) { await v.requestPictureInPicture(); return; }
     setStatus("iOS Safari / 埋め込み制限により外部ボタンからは直接PiPを開けません");
     if (!isLandscape) enterLandscape();
-  } catch {
-    setStatus("この環境では外部ボタンからPiPを起動できません");
-  } finally { syncPipButtonState(); }
+  } catch { setStatus("この環境では外部ボタンからPiPを起動できません"); } finally { syncPipButtonState(); }
 }
 document.addEventListener("enterpictureinpicture", syncPipButtonState);
 document.addEventListener("leavepictureinpicture", syncPipButtonState);
 
-function dismissPairingPrompts() {
-  document.querySelectorAll('[class*="pairing"], [id*="pairing"]').forEach((el) => {
-    if (el?.style) { el.style.display = "none"; el.setAttribute("hidden", ""); }
-  });
-}
-["scroll", "touchmove", "resize", "orientationchange"].forEach((ev) => window.addEventListener(ev, dismissPairingPrompts, { passive: true }));
-document.addEventListener("DOMContentLoaded", dismissPairingPrompts);
-
-function isEditableTarget(target) { return Boolean(target && target.closest("input, textarea, select")); }
+function isEditableTarget(t) { return Boolean(t && t.closest("input, textarea, select")); }
 document.addEventListener("contextmenu", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
 document.addEventListener("selectstart", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
-document.addEventListener("touchstart", (e) => {
-  if (isLandscape && e.touches.length > 1) { e.preventDefault(); return; }
-  if (e.touches.length <= 1 && !isEditableTarget(e.target)) window.getSelection?.()?.removeAllRanges?.();
-}, { passive: false });
 document.addEventListener("touchmove", (e) => {
   if (!isLandscape) return;
   if (e.target?.closest("#settings-modal .settings-view, #following-switcher-list")) return;
   if (e.touches.length > 1 || !e.target.closest("#player-container")) e.preventDefault();
 }, { passive: false });
-["gesturestart", "gesturechange", "gestureend"].forEach((evtName) => document.addEventListener(evtName, (e) => { if (isLandscape) e.preventDefault(); }, { passive: false }));
 
 landscapeOverlay.addEventListener("click", (e) => {
   if (!isLandscape) return;
@@ -1922,99 +1032,43 @@ landscapeOverlay.addEventListener("click", (e) => {
 });
 
 form.addEventListener("submit", (e) => { e.preventDefault(); loadChannel(input.value); });
-
-hudFullscreenBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  if (isLandscape) exitLandscape(); else enterLandscape();
-});
-
+hudFullscreenBtn.addEventListener("click", (e) => { e.stopPropagation(); if (isLandscape) exitLandscape(); else enterLandscape(); });
 if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); toggleFollowingSwitcher(); });
 if (followingSwitcherPopover) followingSwitcherPopover.addEventListener("click", (e) => { e.stopPropagation(); });
 if (switcherRefreshBtn) switcherRefreshBtn.addEventListener("click", (e) => { e.stopPropagation(); renderFollowingSwitcher({ force: true }); });
-
-if (hudPipBtn) {
-  hudPipBtn.classList.add("is-pip-btn");
-  hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePictureInPicture(); showOverlayControls(true); });
-}
-
+if (hudPipBtn) { hudPipBtn.classList.add("is-pip-btn"); hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePictureInPicture(); showOverlayControls(true); }); }
 hudDanmakuBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  settings.enabled = !settings.enabled;
-  safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
-  syncSettingsUI();
-  updateStatsOverlay();
-  if (!settings.enabled) {
-    clearAllDanmaku();
-    disconnectIRC();
-    setStatus("弾幕をOFFにしました");
-  } else if (isLandscape && currentChannel) {
-    connectIRC(currentChannel);
-    spawnDanmaku("弾幕ON（チャット接続中）", [], { username: "System", bypassLimit: true });
-  } else setStatus("弾幕をONにしました");
+  e.stopPropagation(); settings.enabled = !settings.enabled; safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
+  syncSettingsUI(); updateStatsOverlay();
+  if (!settings.enabled) { clearAllDanmaku(); disconnectIRC(); setStatus("弾幕をOFFにしました"); }
+  else if (isLandscape && currentChannel) { connectIRC(currentChannel); spawnDanmaku("弾幕ON（チャット接続中）", [], { username: "System", bypassLimit: true }); }
   showOverlayControls(true);
 });
-
-hudMoreBtn.addEventListener("click", (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-  openSettingsModal("main");
-});
-
+hudMoreBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openSettingsModal("main"); });
 const reloadStreamBtn = document.getElementById("reload-stream-btn");
-if (reloadStreamBtn) {
-  reloadStreamBtn.addEventListener("click", () => {
-    closeSettingsModal();
-    if (currentChannel) loadChannel(currentChannel, { forceReload: true });
-    else setStatus("再接続するチャンネルが選択されていません");
-  });
-}
+if (reloadStreamBtn) reloadStreamBtn.addEventListener("click", () => { closeSettingsModal(); if (currentChannel) loadChannel(currentChannel, { forceReload: true }); });
 
 openSettingsBtn.addEventListener("click", () => openSettingsModal("main"));
 closeSettingsBtn.addEventListener("click", closeSettingsModal);
 settingsBackBtn.addEventListener("click", () => showSettingsView("main"));
-
 navQualityBtn.addEventListener("click", () => showSettingsView("quality"));
 navStatsBtn.addEventListener("click", () => showSettingsView("stats"));
 navDanmakuBtn.addEventListener("click", () => showSettingsView("danmaku"));
 if (navDiagnosticsBtn) navDiagnosticsBtn.addEventListener("click", () => showSettingsView("diagnostics"));
 if (runDiagnosticsBtn) runDiagnosticsBtn.addEventListener("click", runAdvancedPlaybackDiagnostics);
 if (copyDiagnosticsBtn) copyDiagnosticsBtn.addEventListener("click", copyAdvancedDiagnostics);
-
 saveSettingsBtn.addEventListener("click", () => { saveSettings(); showSettingsView("main"); });
 if (clearDanmakuBtn) clearDanmakuBtn.addEventListener("click", () => { clearAllDanmaku(); setStatus("弾幕を消去しました"); });
-
 testDanmakuBtn.addEventListener("click", () => {
-  saveSettings();
-  if (!isLandscape) { alert("全画面（右上の⛶）にすると弾幕が流れます！"); return; }
-  spawnDanmaku("テスト弾幕 Kappa いい感じ！長文テストもしっかり速度補正されるよ！", [{ id: "25", start: 6, end: 10 }], { username: "TCP", color: "#bf94ff", bypassLimit: true });
+  saveSettings(); if (!isLandscape) { alert("全画面（右上の⛶）にすると弾幕が流れます！"); return; }
+  spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { username: "TCP", color: "#bf94ff", bypassLimit: true });
 });
 
-// オーバーレイ設定の即時反映
 Object.values(statInputs).forEach((el) => {
-  if (!el) return;
-  el.addEventListener("change", saveStatsSettings);
-  if (el.type === "range") {
-    el.addEventListener("input", () => {
-      valStatFontSize.textContent = statInputs.fontSize.value;
-      valStatBgOpacity.textContent = statInputs.bgOpacity.value;
-      valStatTextOpacity.textContent = statInputs.textOpacity.value;
-      saveStatsSettings();
-    });
-  }
+  if (!el) return; el.addEventListener("change", saveStatsSettings);
+  if (el.type === "range") el.addEventListener("input", () => { valStatFontSize.textContent = statInputs.fontSize.value; valStatBgOpacity.textContent = statInputs.bgOpacity.value; valStatTextOpacity.textContent = statInputs.textOpacity.value; saveStatsSettings(); });
 });
-
-// 弾幕スライダー数値即時表示
-[
-  [optSpeed, valSpeed, (v) => v],
-  [optLineHeight, valLineHeight, (v) => Number(v).toFixed(2)],
-  [optSize, valSize, (v) => v],
-  [optOpacity, valOpacity, (v) => v],
-  [optStrokeWidth, valStrokeWidth, (v) => Number(v).toFixed(1)],
-  [optEmoteScale, valEmoteScale, (v) => Number(v).toFixed(2)],
-  [optMaxChars, valMaxChars, (v) => v]
-].forEach(([el, label, fmt]) => {
-  if (el && label) el.addEventListener("input", () => { label.textContent = fmt(el.value); });
-});
+[[optSpeed,valSpeed,(v)=>v],[optLineHeight,valLineHeight,(v)=>Number(v).toFixed(2)],[optSize,valSize,(v)=>v],[optOpacity,valOpacity,(v)=>v],[optStrokeWidth,valStrokeWidth,(v)=>Number(v).toFixed(1)],[optEmoteScale,valEmoteScale,(v)=>Number(v).toFixed(2)],[optMaxChars,valMaxChars,(v)=>v]].forEach(([el,lb,fn])=>{ if(el&&lb) el.addEventListener("input",()=>{ lb.textContent=fn(el.value); }); });
 
 navHomeBtn.addEventListener("click", () => switchPage("home"));
 navBrowseBtn.addEventListener("click", () => switchPage("browse"));
@@ -2022,15 +1076,9 @@ homeTabFollowing.addEventListener("click", () => switchHomeSubtab("following"));
 homeTabLive.addEventListener("click", () => switchHomeSubtab("live"));
 browseTabCategories.addEventListener("click", () => switchBrowseSubtab("categories"));
 browseTabChannels.addEventListener("click", () => switchBrowseSubtab("channels"));
-
 browseSearchForm.addEventListener("submit", (e) => { e.preventDefault(); performBrowseSearch(browseSearchInput.value); });
 browseSearchInput.addEventListener("input", () => { browseSearchClear.hidden = !browseSearchInput.value; });
-browseSearchClear.addEventListener("click", () => {
-  browseSearchInput.value = "";
-  browseSearchClear.hidden = true;
-  browseSearchResultsWrap.hidden = true;
-});
-
+browseSearchClear.addEventListener("click", () => { browseSearchInput.value = ""; browseSearchClear.hidden = true; browseSearchResultsWrap.hidden = true; });
 loginBtn.addEventListener("click", startTwitchLogin);
 loginPromptBtn.addEventListener("click", startTwitchLogin);
 logoutBtn.addEventListener("click", logoutTwitch);
@@ -2042,12 +1090,4 @@ if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 
 extractTokenFromHash();
 if (!accessToken) accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
-syncAuthUI();
-syncSettingsUI();
-syncStatsUI();
-syncAddonVisibility();
-recalcDanmakuMetrics();
-startStatsLoop();
-showOverlayControls(false);
-renderHomeData();
-switchPage("home");
+syncAuthUI(); syncSettingsUI(); syncStatsUI(); syncAddonVisibility(); recalcDanmakuMetrics(); startStatsLoop(); showOverlayControls(false); renderHomeData(); switchPage("home");
