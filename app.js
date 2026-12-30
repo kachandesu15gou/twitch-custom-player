@@ -1,11 +1,11 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v3";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v4";
+const STORAGE_KEY = "tcp_danmaku_settings_v9";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v9";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v8.0.0";
+const APP_VERSION = "v9.0.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1514,15 +1514,18 @@ function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimi
   activeDanmakuTrackers.add(tracker);
   startDanmakuTrackerLoop();
 
+  let removed = false;
   const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    clearTimeout(safetyTimer);
     if (!tracker.released) { releaseStack(stack); tracker.released = true; }
     activeDanmakuTrackers.delete(tracker);
     if (el.isConnected) el.remove();
   };
-
+  const maxMs = Math.ceil((Number(settings.speed) * (lengthRatio + 1) + 3) * 1000);
+  const safetyTimer = setTimeout(cleanup, maxMs);
   el.addEventListener("animationend", cleanup, { once: true });
-  const maxMs = Math.ceil((Number(settings.speed) * (lengthRatio + 1) + 2) * 1000);
-  setTimeout(cleanup, maxMs);
 }
 
 // ===== 匿名IRC接続 =====
