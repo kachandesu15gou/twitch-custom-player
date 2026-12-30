@@ -162,13 +162,13 @@ button {
 }
 
 .glass-btn {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
   backdrop-filter: blur(18px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.36);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    0 4px 16px rgba(0, 0, 0, 0.28);
+    0 4px 16px rgba(0, 0, 0, 0.32);
   color: #fff;
   display: inline-flex;
   align-items: center;
@@ -179,15 +179,15 @@ button {
 
 .glass-btn:active {
   transform: scale(0.94);
-  background: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.28);
 }
 
-/* 通常時：右上（Twitch公式の右下⚙/⛶と完全に分離） */
+/* 通常時（縦画面）：右上。横画面時は「ライブ配信」バッジの下へ下げて被り防止 */
 .hud-fullscreen-btn {
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 36;
+  z-index: 40;
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -196,27 +196,31 @@ button {
   opacity: 1;
 }
 
+.player-container.is-landscape .hud-fullscreen-btn {
+  top: 56px;
+  right: 14px;
+}
+
 .hud-fullscreen-btn.is-hidden {
   opacity: 0;
   pointer-events: none;
 }
 
-/* 横画面モード時のみ表示する「弾」「⋯」：Twitch公式の⚙/⛶のすぐ左に配置 */
+/* 横画面モード時のみ表示する「弾」「⋯」：Twitch公式の⚙/⛶/ロゴと被らない左隣 */
 .native-addon-bar {
   position: absolute;
-  right: 88px;
-  bottom: 8px;
-  z-index: 32;
+  right: 148px;
+  bottom: 10px;
+  z-index: 40;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   pointer-events: auto;
   opacity: 1;
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-/* [hidden] と非横画面時の二重ロックで縦画面では絶対に表示させない */
 .native-addon-bar[hidden],
 .player-container:not(.is-landscape) .native-addon-bar {
   display: none !important;
@@ -237,8 +241,8 @@ button {
 }
 
 .addon-btn.is-active {
-  background: rgba(145, 71, 255, 0.56);
-  border-color: rgba(255, 255, 255, 0.6);
+  background: rgba(145, 71, 255, 0.62);
+  border-color: rgba(255, 255, 255, 0.65);
 }
 
 .chat-wrap {

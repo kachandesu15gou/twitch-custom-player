@@ -19,13 +19,11 @@ const chatPlaceholder = document.getElementById("chat-placeholder");
 const landscapeOverlay = document.getElementById("landscape-overlay");
 const landscapeSlot = document.getElementById("landscape-player-slot");
 
-/* 全画面ボタン（右上・公式と非重複）＋横画面時のみ表示の「弾」「⋯」 */
 const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
 const nativeAddonBar = document.getElementById("native-addon-bar");
 const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
 const hudMoreBtn = document.getElementById("hud-more-btn");
 
-/* 設定モーダル */
 const openSettingsBtn = document.getElementById("open-settings-btn");
 const closeSettingsBtn = document.getElementById("close-settings-btn");
 const settingsBackBtn = document.getElementById("settings-back-btn");
@@ -49,7 +47,6 @@ const summaryDanmaku = document.getElementById("summary-danmaku");
 const saveSettingsBtn = document.getElementById("save-settings-btn");
 const testDanmakuBtn = document.getElementById("test-danmaku-btn");
 
-/* 弾幕設定フォーム */
 const optEnabled = document.getElementById("opt-enabled");
 const optSpeed = document.getElementById("opt-speed");
 const optSize = document.getElementById("opt-size");
@@ -65,7 +62,6 @@ const valOpacity = document.getElementById("val-opacity");
 const valLines = document.getElementById("val-lines");
 const valMaxChars = document.getElementById("val-max-chars");
 
-/* 情報オーバーレイ設定フォーム */
 const statInputs = {
   enabled: document.getElementById("stat-enabled"),
   hideNa: document.getElementById("stat-hide-na"),
@@ -88,6 +84,7 @@ let pendingChannel = "";
 let currentChannel = "";
 let currentRoomId = "";
 let isLandscape = false;
+let controlsVisible = true;
 let addonAutoHideTimer = null;
 let ircSocket = null;
 let ircConnected = false;
@@ -331,18 +328,28 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
-/* 横画面モード時のみ「弾」「⋯」を表示＆自動収納 */
+/* 横画面モード時のみ「弾」「⋯」を表示＆タップで表示／非表示トグル＋自動収納 */
 function syncAddonVisibility() {
   playerContainer.classList.toggle("is-landscape", isLandscape);
   nativeAddonBar.hidden = !isLandscape;
   if (!isLandscape) {
     clearTimeout(addonAutoHideTimer);
+    controlsVisible = true;
     nativeAddonBar.classList.add("is-hidden");
     hudFullscreenBtn.classList.remove("is-hidden");
   }
 }
 
+function hideOverlayControls() {
+  if (!isLandscape) return;
+  clearTimeout(addonAutoHideTimer);
+  controlsVisible = false;
+  nativeAddonBar.classList.add("is-hidden");
+  hudFullscreenBtn.classList.add("is-hidden");
+}
+
 function showOverlayControls(autoHide = true) {
+  controlsVisible = true;
   hudFullscreenBtn.classList.remove("is-hidden");
   if (isLandscape) {
     nativeAddonBar.hidden = false;
@@ -355,10 +362,18 @@ function showOverlayControls(autoHide = true) {
   if (autoHide && isLandscape) {
     addonAutoHideTimer = setTimeout(() => {
       if (settingsModal.hidden && isLandscape) {
-        nativeAddonBar.classList.add("is-hidden");
-        hudFullscreenBtn.classList.add("is-hidden");
+        hideOverlayControls();
       }
     }, 3200);
+  }
+}
+
+function toggleOverlayControls() {
+  if (!isLandscape) return;
+  if (controlsVisible) {
+    hideOverlayControls();
+  } else {
+    showOverlayControls(true);
   }
 }
 
@@ -925,6 +940,23 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
+/* iframe にフォーカスが移った瞬間を「画面タップ」とみなしてトグル */
+window.addEventListener("blur", () => {
+  if (!isLandscape || !settingsModal.hidden) return;
+  setTimeout(() => {
+    const active = document.activeElement;
+    if (active && active.tagName === "IFRAME" && playerBox.contains(active)) {
+      toggleOverlayControls();
+      // 次のタップも検知できるようにフォーカスを少し後に親側へ戻す
+      setTimeout(() => {
+        try {
+          window.focus();
+        } catch {}
+      }, 200);
+    }
+  }, 50);
+});
+
 function isEditableTarget(target) {
   return Boolean(target && target.closest("input, textarea"));
 }
@@ -946,10 +978,14 @@ document.addEventListener("touchstart", (e) => {
   if (!isEditableTarget(e.target)) {
     window.getSelection?.()?.removeAllRanges?.();
   }
-  if (isLandscape && e.target.closest("#player-container, #landscape-overlay")) {
-    showOverlayControls(true);
-  }
 }, { passive: true });
+
+/* 余白・オーバーレイ領域タップで表示／非表示トグル */
+landscapeOverlay.addEventListener("click", (e) => {
+  if (!isLandscape) return;
+  if (e.target.closest("#hud-fullscreen-btn, #native-addon-bar, #settings-modal")) return;
+  toggleOverlayControls();
+});
 
 /* イベント登録 */
 form.addEventListener("submit", (e) => {

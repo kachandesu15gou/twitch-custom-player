@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.5</div>
+      <div class="brand">TCP v5.6</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -38,12 +38,12 @@
 
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 通常時：右上に独立して表示（Twitch公式の右下⚙/⛶と絶対に被らない） -->
+          <!-- 右上（縦画面では左上/右上、横画面では「ライブ配信」の下） -->
           <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
             ⛶
           </button>
 
-          <!-- 横画面モード時のみ表示する「弾」「⋯」：Twitch公式⚙/⛶のすぐ左に配置 -->
+          <!-- 横画面モード時のみ表示する「弾」「⋯」：Twitch公式⚙/⛶/ロゴと被らない左隣 -->
           <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
             <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
               弾
@@ -99,7 +99,7 @@
         </button>
 
         <p class="setting-note">
-          ※通常時は右上の「⛶」で横画面モードへ。「弾」「⋯」は横画面モード時のみ、Twitch公式UIの左隣に表示されます。
+          ※横画面中は画面の余白タップでボタンの表示／非表示を切り替え（3.2秒放置でも自動収納）できます。
         </p>
       </div>
 
