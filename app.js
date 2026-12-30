@@ -1,11 +1,11 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v92";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v92";
+const STORAGE_KEY = "tcp_danmaku_settings_v93";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v93";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.2.0";
+const APP_VERSION = "v9.3.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -490,7 +490,12 @@ async function renderHomeData() {
     if (favoriteChannels.length > 0) {
       favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで横画面再生）")));
     } else {
-      followingLiveList.appendChild(createQuickChannelCard("batora324", "サンプル（タップで横画面再生）"));
+      const SAMPLE_CHANNELS = [
+      { login: "fps_shaka", note: "人気配信サンプル・FPS/雑談（タップで再生）" },
+      { login: "stylishnoob4", note: "人気配信サンプル・ゲーム/雑談（タップで再生）" },
+      { login: "valorant_jpn", note: "公式/イベントサンプル（タップで再生）" }
+    ];
+    SAMPLE_CHANNELS.forEach((c) => followingLiveList.appendChild(createQuickChannelCard(c.login, c.note)));
     }
 
     liveEmptyMsg.hidden = false;
@@ -949,7 +954,7 @@ function toggleOverlayControls() {
 
 async function fetchFollowingLiveStreams({ force = false } = {}) {
   if (!accessToken || !isConfiguredClientId()) {
-    const fallback = favoriteChannels.length > 0 ? favoriteChannels : ["batora324"];
+    const fallback = favoriteChannels.length > 0 ? favoriteChannels : ["fps_shaka", "stylishnoob4", "valorant_jpn"];
     followingLiveCache = fallback.map((login) => ({
       user_login: login,
       user_name: login,
@@ -1755,6 +1760,11 @@ function showSettingsView(viewName) {
 function openSettingsModal(initialView = "main") {
   closeFollowingSwitcher();
   syncSettingsUI(); syncStatsUI(); refreshQualitySummary(); showSettingsView(initialView);
+  if (isLandscape && landscapeOverlay && settingsModal.parentElement !== landscapeOverlay) {
+    landscapeOverlay.appendChild(settingsModal);
+  } else if (!isLandscape && settingsModal.parentElement !== document.body) {
+    document.body.appendChild(settingsModal);
+  }
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
   settingsModal.hidden = false;
@@ -1907,7 +1917,11 @@ hudDanmakuBtn.addEventListener("click", (e) => {
   showOverlayControls(true);
 });
 
-hudMoreBtn.addEventListener("click", (e) => { e.stopPropagation(); openSettingsModal("main"); });
+hudMoreBtn.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  openSettingsModal("main");
+});
 
 const reloadStreamBtn = document.getElementById("reload-stream-btn");
 if (reloadStreamBtn) {
