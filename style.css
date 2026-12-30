@@ -1299,3 +1299,31 @@ button {
   width: 14px;
   flex-shrink: 0;
 }
+
+/* ===== v9.6.0 チャンネル詳細画面・検索強化 ===== */
+.channel-profile-card { padding: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 10px; }
+.channel-profile-top { display: flex; align-items: center; gap: 12px; }
+.channel-avatar-lg, .channel-avatar-lg-fallback { width: 64px; height: 64px; border-radius: 999px; flex-shrink: 0; object-fit: cover; }
+.channel-avatar-lg-fallback { display: grid; place-items: center; background: #9146ff; color: #fff; font-weight: 700; font-size: 24px; }
+.channel-display-name { font-size: 18px; font-weight: 700; }
+.channel-login-name { font-size: 12px; opacity: 0.7; }
+.channel-followers { font-size: 12px; opacity: 0.85; margin-top: 2px; }
+.channel-bio { margin: 0; font-size: 13px; line-height: 1.45; opacity: 0.9; white-space: pre-wrap; }
+.channel-profile-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.channel-live-card { margin: 12px 14px 0; padding: 12px; border-radius: 12px; background: rgba(145, 70, 255, 0.16); border: 1px solid rgba(145, 70, 255, 0.45); cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.channel-live-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #ff6b6b; }
+.channel-live-title { font-size: 14px; font-weight: 700; }
+.channel-live-meta { font-size: 12px; opacity: 0.8; }
+.channel-subtabs { margin-top: 8px; }
+.channel-panel { padding: 12px 14px 24px; }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.media-card { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; overflow: hidden; text-align: left; color: inherit; padding: 0; cursor: pointer; display: flex; flex-direction: column; }
+.media-thumb-wrap { position: relative; aspect-ratio: 16 / 9; background: #18181b; }
+.media-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-duration-badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,0.78); color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 6px; }
+.media-meta { padding: 8px; display: flex; flex-direction: column; gap: 3px; }
+.media-title { font-size: 12px; font-weight: 700; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.media-sub { font-size: 11px; opacity: 0.72; }
+.status-pill-offline { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,0.12); color: #cbd5e1; margin-left: 6px; }
+.status-pill-live { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 999px; background: rgba(239,68,68,0.22); color: #fca5a5; margin-left: 6px; }
+.player-channel-meta { cursor: pointer; }

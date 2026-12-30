@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.9";
+const APP_VERSION = "v9.6.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -21,6 +21,7 @@ const FONT_STACKS = {
 const viewHome = document.getElementById("view-home");
 const viewBrowse = document.getElementById("view-browse");
 const viewPlayer = document.getElementById("view-player");
+const viewChannel = document.getElementById("view-channel");
 const bottomNav = document.getElementById("bottom-nav");
 const navHomeBtn = document.getElementById("nav-home-btn");
 const navBrowseBtn = document.getElementById("nav-browse-btn");
@@ -144,10 +145,8 @@ const optThirdParty = document.getElementById("opt-third-party");
 const optEmoteScale = document.getElementById("opt-emote-scale");
 const optMaxChars = document.getElementById("opt-max-chars");
 const optClearOnSwitch = document.getElementById("opt-clear-on-switch");
-const optLaneMode = document.getElementById("opt-lane-mode");
-const optFixedLanes = document.getElementById("opt-fixed-lanes");
 const optOverlapMode = document.getElementById("opt-overlap-mode");
-const valFixedLanes = document.getElementById("val-fixed-lanes");
+const valCalcLanes = document.getElementById("val-calc-lanes");
 const optNg = document.getElementById("opt-ng");
 
 const valSpeed = document.getElementById("val-speed");
@@ -201,6 +200,37 @@ let ircConnected = false;
 let statsIntervalId = null;
 let lastPageBeforePlayer = "home";
 
+const channelBackBtn = document.getElementById("channel-back-btn");
+const channelHeaderTitle = document.getElementById("channel-header-title");
+const channelFavBtn = document.getElementById("channel-fav-btn");
+const channelAvatarImg = document.getElementById("channel-avatar-img");
+const channelAvatarFallback = document.getElementById("channel-avatar-fallback");
+const channelDisplayName = document.getElementById("channel-display-name");
+const channelLoginName = document.getElementById("channel-login-name");
+const channelFollowers = document.getElementById("channel-followers");
+const channelBio = document.getElementById("channel-bio");
+const channelOpenPlayerBtn = document.getElementById("channel-open-player-btn");
+const channelExternalLink = document.getElementById("channel-external-link");
+const channelLiveBanner = document.getElementById("channel-live-banner");
+const channelLiveTitle = document.getElementById("channel-live-title");
+const channelLiveMeta = document.getElementById("channel-live-meta");
+const channelTabHome = document.getElementById("channel-tab-home");
+const channelTabVideos = document.getElementById("channel-tab-videos");
+const channelTabClips = document.getElementById("channel-tab-clips");
+const channelPanelHome = document.getElementById("channel-panel-home");
+const channelPanelVideos = document.getElementById("channel-panel-videos");
+const channelPanelClips = document.getElementById("channel-panel-clips");
+const channelVideosList = document.getElementById("channel-videos-list");
+const channelVideosEmpty = document.getElementById("channel-videos-empty");
+const channelClipsList = document.getElementById("channel-clips-list");
+const channelClipsEmpty = document.getElementById("channel-clips-empty");
+
+let lastPageBeforeChannel = "home";
+let activeChannelLogin = "";
+let activeChannelInfo = null;
+let activeChannelStream = null;
+
+
 let lastValidFps = null;
 let lastValidLatency = null;
 let thirdPartyEmotes = new Map();
@@ -223,7 +253,7 @@ const defaultSettings = {
   speed: 7, density: 3, lineHeight: 1.25, size: 24, fontWeight: "700", fontFamily: "system",
   opacity: 85, textColor: "#ffffff", shadow: true, stroke: false, strokeWidth: 1.5,
   strokeColor: "#000000", thirdPartyEmotes: true, emoteScale: 1.15, maxChars: 0,
-  clearOnSwitch: true, laneMode: "auto", fixedLanes: 25, overlapMode: "drop", ngWords: ""
+  clearOnSwitch: true, overlapMode: "drop", ngWords: ""
 };
 
 const defaultStatsSettings = {
@@ -507,18 +537,38 @@ async function performBrowseSearch(rawQuery) {
   if (!accessToken || !isConfiguredClientId()) {
     browseSearchEmpty.hidden = true; browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを再生")); return;
   }
-  const res = await twitchApiFetch(`search/channels?query=${encodeURIComponent(q)}&live_only=true&first=20`);
-  const list = res?.data || [];
-  if (!list.length) { browseSearchEmpty.hidden = false; browseSearchList.appendChild(createQuickChannelCard(normalized, "直接入力で再生を試す")); return; }
+  const res = await twitchApiFetch(`search/channels?query=${encodeURIComponent(q)}&live_only=false&first=25`);
+  const list = (res?.data || []).slice().sort((a, b) => Number(Boolean(b.is_live)) - Number(Boolean(a.is_live)));
+  if (!list.length) { browseSearchEmpty.hidden = false; browseSearchList.appendChild(createQuickChannelCard(normalized, "チャンネルページを開く")); return; }
   browseSearchEmpty.hidden = true;
-  list.forEach((ch) => browseSearchList.appendChild(createStreamCard({
-    user_login: ch.broadcaster_login, user_name: ch.display_name, title: ch.title, game_name: ch.game_name,
-    thumbnail_url: ch.thumbnail_url, viewer_count: ch.is_live ? 1 : 0, tags: ch.tags
-  })));
+  list.forEach((ch) => {
+    const login = normalizeChannel(ch.broadcaster_login || ch.display_name);
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "stream-card";
+    const thumbWrap = document.createElement("div"); thumbWrap.className = "stream-thumb-wrap";
+    const img = document.createElement("img"); img.className = "stream-thumb";
+    img.src = ch.thumbnail_url || `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(login)}-320x180.jpg`;
+    img.alt = ch.display_name || login; img.loading = "lazy";
+    thumbWrap.appendChild(img);
+    if (ch.is_live) {
+      const badge = document.createElement("div"); badge.className = "viewer-badge";
+      badge.innerHTML = `<span class="viewer-dot"></span>LIVE`;
+      thumbWrap.appendChild(badge);
+    }
+    const meta = document.createElement("div"); meta.className = "stream-meta";
+    const row = document.createElement("div"); row.className = "stream-user-row";
+    row.innerHTML = `<span class="stream-user-name">${ch.display_name || login}</span><span class="${ch.is_live ? "status-pill-live" : "status-pill-offline"}">${ch.is_live ? "LIVE" : "オフライン"}</span>`;
+    const title = document.createElement("div"); title.className = "stream-title"; title.textContent = ch.title || (ch.is_live ? "ライブ配信中" : "現在オフライン");
+    const game = document.createElement("div"); game.className = "stream-game"; game.textContent = ch.game_name || "";
+    meta.appendChild(row); meta.appendChild(title); if (ch.game_name) meta.appendChild(game);
+    btn.appendChild(thumbWrap); btn.appendChild(meta);
+    btn.addEventListener("click", () => openChannelPage(login, { displayName: ch.display_name || login, thumbnail: ch.thumbnail_url || "" }));
+    browseSearchList.appendChild(btn);
+  });
 }
 
 function switchPage(page) {
-  viewHome.hidden = page !== "home"; viewBrowse.hidden = page !== "browse"; viewPlayer.hidden = page !== "player"; bottomNav.hidden = page === "player";
+  viewHome.hidden = page !== "home"; viewBrowse.hidden = page !== "browse"; viewPlayer.hidden = page !== "player"; if (viewChannel) viewChannel.hidden = page !== "channel"; bottomNav.hidden = page === "player" || page === "channel";
   navHomeBtn.classList.toggle("is-active", page === "home"); navBrowseBtn.classList.toggle("is-active", page === "browse");
   if (page === "browse" && categoriesGrid.children.length === 0) renderBrowseData();
 }
@@ -563,8 +613,6 @@ function saveSettings() {
     shadow: optShadow.checked, stroke: optStroke.checked, strokeWidth: Number(optStrokeWidth.value),
     strokeColor: optStrokeColor.value, thirdPartyEmotes: optThirdParty.checked, emoteScale: Number(optEmoteScale.value),
     maxChars: Number(optMaxChars.value), clearOnSwitch: optClearOnSwitch.checked,
-    laneMode: optLaneMode ? optLaneMode.value : "auto",
-    fixedLanes: optFixedLanes ? Math.max(1, Math.min(25, Number(optFixedLanes.value) || 25)) : 25,
     overlapMode: optOverlapMode ? optOverlapMode.value : "drop",
     ngWords: optNg.value.trim()
   };
@@ -596,10 +644,8 @@ function syncSettingsUI() {
   valSpeed.textContent = settings.speed; valLineHeight.textContent = Number(settings.lineHeight ?? 1.25).toFixed(2);
   valSize.textContent = settings.size; valOpacity.textContent = settings.opacity; valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
   valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2); valMaxChars.textContent = settings.maxChars ?? 0;
-  if (optLaneMode) optLaneMode.value = settings.laneMode || "auto";
-  if (optFixedLanes) optFixedLanes.value = String(Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25)));
   if (optOverlapMode) optOverlapMode.value = settings.overlapMode || "drop";
-  if (valFixedLanes) valFixedLanes.textContent = String(Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25)));
+  if (typeof updateCalcLanesDisplay === "function") updateCalcLanesDisplay();
   summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF"; hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
   if (typeof syncCustomSelectLabels === "function") syncCustomSelectLabels();
 }
@@ -940,20 +986,25 @@ function getDanmakuStageRect() {
   const rot = isLandscape && !window.matchMedia("(orientation: landscape)").matches;
   return { width: cW > 0 ? cW : (rot ? rect.height : rect.width) || 700, height: cH > 0 ? cH : (rot ? rect.width : rect.height) || 480 };
 }
+function updateCalcLanesDisplay() {
+  if (!valCalcLanes) return;
+  const rect = getDanmakuStageRect();
+  const h = rect.height || 0;
+  const fs = Math.max(10, Number(optSize ? optSize.value : settings.size) || 24);
+  const lh = Math.max(1.0, Number(optLineHeight ? optLineHeight.value : settings.lineHeight) || 1.25);
+  const densityVal = Math.max(0, Math.min(3, Number(optDensity ? optDensity.value : settings.density ?? 3)));
+  const lanes = Math.max(1, Math.floor((h * ((densityVal + 1) / 4)) / (fs * lh)));
+  valCalcLanes.textContent = `約 ${lanes} 行`;
+}
 function recalcDanmakuMetrics() {
   if (!danmakuLayer) return;
   const { width, height } = getDanmakuStageRect(); danmakuStageWidth = width; danmakuStageHeight = height;
   const fs = Math.max(10, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
-  if (settings.laneMode === "fixed") {
-    const lanes = Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25));
-    danmakuLaneCount = lanes;
-    danmakuLanePitch = height / lanes;
-  } else {
-    danmakuLanePitch = fs * lh;
-    danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / danmakuLanePitch));
-  }
+  danmakuLanePitch = fs * lh;
+  danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / danmakuLanePitch));
   while (danmakuLanes.length < danmakuLaneCount) danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0, lastItem: null });
   if (danmakuLanes.length > danmakuLaneCount) danmakuLanes = danmakuLanes.slice(0, danmakuLaneCount);
+  updateCalcLanesDisplay();
 }
 function pickDanmakuLane(w, spd, now, allowOverwrite = false) {
   if (danmakuLanes.length !== danmakuLaneCount) recalcDanmakuMetrics();
@@ -1072,7 +1123,7 @@ function emitDanmakuNow(text, emotes = [], { username = "", color = "", bypassLi
   }
   const item = { el, x: sw, width: mw, speedPxPerSec: spd, currentVx: spd, laneIdx: idx, easing: settings.easing || "linear", createdAt: now, maxLifeMs: Math.ceil((dur + 4) * 1000) };
   danmakuLanes[idx] = { freeAt: now + ((mw + Math.max(44, fs * 1.6)) / Math.max(40, spd)) * 1000, lastSpeed: spd, lastWidth: mw, lastItem: item };
-  const topPx = settings.laneMode === "fixed" ? Math.round(idx * danmakuLanePitch) : Math.round(idx * fs * lh);
+  const topPx = Math.round(idx * fs * lh);
   el.style.top = `${topPx}px`; el.style.visibility = "visible";
   activeDanmakuItems.add(item);
   ensureDanmakuLoop();
@@ -1248,7 +1299,8 @@ Object.values(statInputs).forEach((el) => {
   if (!el) return; el.addEventListener("change", saveStatsSettings);
   if (el.type === "range") el.addEventListener("input", () => { valStatFontSize.textContent = statInputs.fontSize.value; valStatBgOpacity.textContent = statInputs.bgOpacity.value; valStatTextOpacity.textContent = statInputs.textOpacity.value; saveStatsSettings(); });
 });
-[[optSpeed,valSpeed,(v)=>v],[optLineHeight,valLineHeight,(v)=>Number(v).toFixed(2)],[optSize,valSize,(v)=>v],[optFixedLanes,valFixedLanes,(v)=>v],[optOpacity,valOpacity,(v)=>v],[optStrokeWidth,valStrokeWidth,(v)=>Number(v).toFixed(1)],[optEmoteScale,valEmoteScale,(v)=>Number(v).toFixed(2)],[optMaxChars,valMaxChars,(v)=>v]].forEach(([el,lb,fn])=>{ if(el&&lb) el.addEventListener("input",()=>{ lb.textContent=fn(el.value); }); });
+[[optSpeed,valSpeed,(v)=>v],[optLineHeight,valLineHeight,(v)=>Number(v).toFixed(2)],[optSize,valSize,(v)=>v],[optOpacity,valOpacity,(v)=>v],[optStrokeWidth,valStrokeWidth,(v)=>Number(v).toFixed(1)],[optEmoteScale,valEmoteScale,(v)=>Number(v).toFixed(2)],[optMaxChars,valMaxChars,(v)=>v]].forEach(([el,lb,fn])=>{ if(el&&lb) el.addEventListener("input",()=>{ lb.textContent=fn(el.value); if(el===optSize||el===optLineHeight) updateCalcLanesDisplay(); }); });
+if (optDensity) optDensity.addEventListener("change", updateCalcLanesDisplay);
 
 navHomeBtn.addEventListener("click", () => switchPage("home"));
 navBrowseBtn.addEventListener("click", () => switchPage("browse"));
@@ -1400,9 +1452,163 @@ document.addEventListener("click", (e) => {
   }
 });
 
+
+function formatDurationText(raw) {
+  if (!raw) return "";
+  const m = String(raw).match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i);
+  if (!m) return String(raw);
+  const h = Number(m[1] || 0), min = Number(m[2] || 0), s = Number(m[3] || 0);
+  return h > 0 ? `${h}:${String(min).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${min}:${String(s).padStart(2, "0")}`;
+}
+function switchChannelTab(tab) {
+  channelTabHome.classList.toggle("is-active", tab === "home");
+  channelTabVideos.classList.toggle("is-active", tab === "videos");
+  channelTabClips.classList.toggle("is-active", tab === "clips");
+  channelPanelHome.hidden = tab !== "home";
+  channelPanelVideos.hidden = tab !== "videos";
+  channelPanelClips.hidden = tab !== "clips";
+}
+function syncChannelFavButton() {
+  if (!channelFavBtn) return;
+  const isFav = Boolean(activeChannelLogin && favoriteChannels.includes(activeChannelLogin));
+  channelFavBtn.textContent = isFav ? "♥" : "♡";
+  channelFavBtn.classList.toggle("is-fav", isFav);
+}
+async function openChannelPage(loginRaw, hint = {}) {
+  const login = normalizeChannel(loginRaw);
+  if (!login) return;
+  if (!viewHome.hidden) lastPageBeforeChannel = "home";
+  else if (!viewBrowse.hidden) lastPageBeforeChannel = "browse";
+  else if (!viewPlayer.hidden) lastPageBeforeChannel = "player";
+
+  activeChannelLogin = login;
+  activeChannelInfo = null;
+  activeChannelStream = null;
+  switchChannelTab("home");
+  switchPage("channel");
+
+  const name = hint.displayName || login;
+  channelHeaderTitle.textContent = name;
+  channelDisplayName.textContent = name;
+  channelLoginName.textContent = `@${login}`;
+  channelFollowers.textContent = "フォロワー数: 取得中...";
+  channelBio.textContent = "";
+  channelExternalLink.href = `https://www.twitch.tv/${encodeURIComponent(login)}`;
+  channelLiveBanner.hidden = true;
+  channelVideosList.innerHTML = "";
+  channelClipsList.innerHTML = "";
+  channelVideosEmpty.hidden = true;
+  channelClipsEmpty.hidden = true;
+  syncChannelFavButton();
+
+  if (hint.thumbnail) {
+    channelAvatarImg.src = hint.thumbnail;
+    channelAvatarImg.hidden = false;
+    channelAvatarFallback.hidden = true;
+  } else {
+    channelAvatarImg.hidden = true;
+    channelAvatarFallback.hidden = false;
+    channelAvatarFallback.textContent = name.slice(0, 1).toUpperCase();
+  }
+
+  if (!accessToken || !isConfiguredClientId()) {
+    channelFollowers.textContent = "ログインすると詳細・アーカイブを取得できます";
+    return;
+  }
+
+  const userRes = await twitchApiFetch(`users?login=${encodeURIComponent(login)}`);
+  const user = userRes?.data?.[0];
+  if (!user) {
+    channelFollowers.textContent = "チャンネル情報を取得できませんでした";
+    return;
+  }
+  activeChannelInfo = user;
+  channelHeaderTitle.textContent = user.display_name || login;
+  channelDisplayName.textContent = user.display_name || login;
+  channelBio.textContent = user.description || "";
+  if (user.profile_image_url) {
+    channelAvatarImg.src = user.profile_image_url;
+    channelAvatarImg.hidden = false;
+    channelAvatarFallback.hidden = true;
+  }
+
+  const [folRes, streamRes, vidRes, clipRes] = await Promise.all([
+    twitchApiFetch(`channels/followers?broadcaster_id=${encodeURIComponent(user.id)}&first=1`),
+    twitchApiFetch(`streams?user_id=${encodeURIComponent(user.id)}`),
+    twitchApiFetch(`videos?user_id=${encodeURIComponent(user.id)}&type=archive&first=18`),
+    twitchApiFetch(`clips?broadcaster_id=${encodeURIComponent(user.id)}&first=18`)
+  ]);
+
+  const totalFollowers = folRes?.total;
+  channelFollowers.textContent = typeof totalFollowers === "number" ? `フォロワー数: ${formatViewerCount(totalFollowers)}` : "フォロワー数: --";
+
+  const stream = streamRes?.data?.[0] || null;
+  activeChannelStream = stream;
+  if (stream) {
+    channelLiveBanner.hidden = false;
+    channelLiveTitle.textContent = stream.title || "ライブ配信中";
+    channelLiveMeta.textContent = `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`;
+  }
+
+  const videos = vidRes?.data || [];
+  channelVideosEmpty.hidden = videos.length > 0;
+  videos.forEach((v) => {
+    const card = document.createElement("button");
+    card.type = "button"; card.className = "media-card";
+    const thumb = buildThumbnailUrl(v.thumbnail_url, 320, 180);
+    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${formatDurationText(v.duration)}</span></div><div class="media-meta"><div class="media-title">${v.title || "アーカイブ"}</div><div class="media-sub">${formatViewerCount(v.view_count)}回視聴</div></div>`;
+    card.addEventListener("click", () => {
+      if (v.url) window.open(v.url, "_blank", "noopener,noreferrer");
+    });
+    channelVideosList.appendChild(card);
+  });
+
+  const clips = clipRes?.data || [];
+  channelClipsEmpty.hidden = clips.length > 0;
+  clips.forEach((c) => {
+    const card = document.createElement("button");
+    card.type = "button"; card.className = "media-card";
+    const thumb = c.thumbnail_url || "";
+    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${Math.round(Number(c.duration || 0))}s</span></div><div class="media-meta"><div class="media-title">${c.title || "クリップ"}</div><div class="media-sub">${formatViewerCount(c.view_count)}回視聴</div></div>`;
+    card.addEventListener("click", () => {
+      if (c.url) window.open(c.url, "_blank", "noopener,noreferrer");
+    });
+    channelClipsList.appendChild(card);
+  });
+}
+
 const appVersionBadge = document.getElementById("app-version-badge");
 if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 
 extractTokenFromHash();
 if (!accessToken) accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
 initCustomSelects(); syncAuthUI(); syncSettingsUI(); syncStatsUI(); syncAddonVisibility(); recalcDanmakuMetrics(); startStatsLoop(); showOverlayControls(false); renderHomeData(); switchPage("home");
+
+if (channelBackBtn) channelBackBtn.addEventListener("click", () => switchPage(lastPageBeforeChannel || "home"));
+if (channelFavBtn) channelFavBtn.addEventListener("click", () => {
+  if (!activeChannelLogin) return;
+  favoriteChannels = favoriteChannels.includes(activeChannelLogin)
+    ? favoriteChannels.filter((c) => c !== activeChannelLogin)
+    : [...favoriteChannels, activeChannelLogin];
+  safeStorageSet(FAV_STORAGE_KEY, JSON.stringify(favoriteChannels));
+  syncChannelFavButton();
+  syncFavoriteButton();
+});
+if (channelOpenPlayerBtn) channelOpenPlayerBtn.addEventListener("click", () => {
+  if (!activeChannelLogin) return;
+  const s = activeChannelStream;
+  openPlayerScreen(activeChannelLogin, {
+    displayName: activeChannelInfo?.display_name || activeChannelLogin,
+    subText: s ? `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}` : "Twitch Custom Player"
+  });
+});
+if (channelLiveBanner) channelLiveBanner.addEventListener("click", () => {
+  if (channelOpenPlayerBtn) channelOpenPlayerBtn.click();
+});
+if (channelTabHome) channelTabHome.addEventListener("click", () => switchChannelTab("home"));
+if (channelTabVideos) channelTabVideos.addEventListener("click", () => switchChannelTab("videos"));
+if (channelTabClips) channelTabClips.addEventListener("click", () => switchChannelTab("clips"));
+const playerChannelMetaEl = document.querySelector(".player-channel-meta");
+if (playerChannelMetaEl) playerChannelMetaEl.addEventListener("click", () => {
+  if (currentChannel) openChannelPage(currentChannel, { displayName: playerChannelName?.textContent || currentChannel });
+});

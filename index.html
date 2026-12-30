@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.4.9</span>
+          <span id="app-version-badge" class="version-badge">v9.6.0</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -170,6 +170,62 @@
       </main>
 
       <p id="status-msg" class="status-msg">待機中</p>
+    </section>
+
+    <!-- ========== チャンネル詳細画面 ========== -->
+    <section id="view-channel" class="page-view" hidden>
+      <header class="player-topbar">
+        <button id="channel-back-btn" type="button" class="icon-btn" aria-label="戻る">‹</button>
+        <div class="player-channel-meta">
+          <div id="channel-header-title" class="player-channel-name">チャンネル</div>
+        </div>
+        <div class="player-topbar-actions">
+          <button id="channel-fav-btn" type="button" class="pill-icon-btn" aria-label="お気に入り">♡</button>
+        </div>
+      </header>
+
+      <div class="page-scroll">
+        <div class="channel-profile-card">
+          <div class="channel-profile-top">
+            <img id="channel-avatar-img" class="channel-avatar-lg" alt="" hidden />
+            <div id="channel-avatar-fallback" class="channel-avatar-lg-fallback">T</div>
+            <div class="channel-profile-info">
+              <div id="channel-display-name" class="channel-display-name">チャンネル名</div>
+              <div id="channel-login-name" class="channel-login-name">@login</div>
+              <div id="channel-followers" class="channel-followers">フォロワー数: --</div>
+            </div>
+          </div>
+          <p id="channel-bio" class="channel-bio"></p>
+          <div class="channel-profile-actions">
+            <button id="channel-open-player-btn" type="button" class="twitch-btn">プレイヤーで開く</button>
+            <a id="channel-external-link" class="ghost-btn small-btn" href="#" target="_blank" rel="noopener noreferrer">Twitch公式で開く</a>
+          </div>
+        </div>
+
+        <div id="channel-live-banner" class="channel-live-card" hidden>
+          <div class="channel-live-badge"><span class="viewer-dot"></span>ライブ配信中</div>
+          <div id="channel-live-title" class="channel-live-title"></div>
+          <div id="channel-live-meta" class="channel-live-meta"></div>
+        </div>
+
+        <div class="subtabs channel-subtabs">
+          <button id="channel-tab-home" type="button" class="subtab-btn is-active">ホーム</button>
+          <button id="channel-tab-videos" type="button" class="subtab-btn">ビデオ</button>
+          <button id="channel-tab-clips" type="button" class="subtab-btn">クリップ</button>
+        </div>
+
+        <div id="channel-panel-home" class="channel-panel">
+          <p id="channel-home-note" class="empty-note">配信情報や最新のビデオ・クリップを確認できます。</p>
+        </div>
+        <div id="channel-panel-videos" class="channel-panel" hidden>
+          <div id="channel-videos-list" class="media-grid"></div>
+          <p id="channel-videos-empty" class="empty-note" hidden>公開中のアーカイブはありません。</p>
+        </div>
+        <div id="channel-panel-clips" class="channel-panel" hidden>
+          <div id="channel-clips-list" class="media-grid"></div>
+          <p id="channel-clips-empty" class="empty-note" hidden>クリップはありません。</p>
+        </div>
+      </div>
     </section>
 
     <!-- ========== 下部タブバー ========== -->
@@ -416,15 +472,8 @@
             <input id="opt-size" type="range" min="10" max="42" step="1" value="24" />
           </div>
           <div class="setting-row-inline">
-            <label for="opt-lane-mode">段数（行数）モード</label>
-            <select id="opt-lane-mode" class="setting-select">
-              <option value="auto" selected>自動（高さ・文字サイズ連動）</option>
-              <option value="fixed">固定行数（最大25行目安）</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <label for="opt-fixed-lanes">固定行数（最大25行）: <span id="val-fixed-lanes">25</span>行</label>
-            <input id="opt-fixed-lanes" type="range" min="6" max="25" step="1" value="25" />
+            <span>現在の計算上の行数</span>
+            <span id="val-calc-lanes" class="menu-row-value">-- 行</span>
           </div>
           <div class="setting-row-inline">
             <label for="opt-overlap-mode">重なり防止</label>
