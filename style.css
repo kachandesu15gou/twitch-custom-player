@@ -1327,3 +1327,16 @@ button {
 .status-pill-offline { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 999px; background: rgba(255,255,255,0.12); color: #cbd5e1; margin-left: 6px; }
 .status-pill-live { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 999px; background: rgba(239,68,68,0.22); color: #fca5a5; margin-left: 6px; }
 .player-channel-meta { cursor: pointer; }
+
+/* ===== v9.6.1 チャンネル詳細UI改善（公式風） ===== */
+.channel-external-btn { color: #efeff1 !important; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; padding: 7px 14px; font-weight: 700; }
+.channel-section-label { font-size: 0.92rem; font-weight: 800; margin: 14px 0 8px; color: #efeff1; }
+.channel-home-hero { margin-bottom: 10px; }
+.channel-hero-card { width: 100%; background: transparent; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
+.channel-hero-thumb-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: #18181b; }
+.channel-hero-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.channel-hero-live-pill { position: absolute; top: 8px; left: 8px; background: #eb0400; color: #fff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 4px; }
+.channel-hero-viewer-pill { position: absolute; bottom: 8px; left: 8px; background: rgba(0,0,0,0.78); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; }
+.channel-hero-duration-pill { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.78); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; }
+.channel-hero-title { font-size: 0.95rem; font-weight: 800; line-height: 1.35; color: #efeff1; }
+.channel-hero-sub { font-size: 0.8rem; color: #adadb8; }

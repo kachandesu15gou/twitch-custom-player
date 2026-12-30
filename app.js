@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.6.0";
+const APP_VERSION = "v9.6.1";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -206,7 +206,11 @@ const channelFavBtn = document.getElementById("channel-fav-btn");
 const channelAvatarImg = document.getElementById("channel-avatar-img");
 const channelAvatarFallback = document.getElementById("channel-avatar-fallback");
 const channelDisplayName = document.getElementById("channel-display-name");
-const channelLoginName = document.getElementById("channel-login-name");
+const channelStatusLine = document.getElementById("channel-status-line");
+const channelHomeHero = document.getElementById("channel-home-hero");
+const channelHomeRecentWrap = document.getElementById("channel-home-recent-wrap");
+const channelHomeRecentList = document.getElementById("channel-home-recent-list");
+const channelHomeNote = document.getElementById("channel-home-note");
 const channelFollowers = document.getElementById("channel-followers");
 const channelBio = document.getElementById("channel-bio");
 const channelOpenPlayerBtn = document.getElementById("channel-open-player-btn");
@@ -1453,6 +1457,32 @@ document.addEventListener("click", (e) => {
 });
 
 
+
+function formatRelativeTime(isoStr) {
+  if (!isoStr) return "";
+  const t = new Date(isoStr).getTime();
+  if (!Number.isFinite(t)) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (diffSec < 60) return "たった今";
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}分前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}時間前`;
+  const day = Math.floor(hr / 24);
+  if (day < 30) return `${day}日前`;
+  const mon = Math.floor(day / 30);
+  if (mon < 12) return `${mon}か月前`;
+  return `${Math.floor(mon / 12)}年前`;
+}
+function buildVideoThumbUrl(tpl, width = 320, height = 180) {
+  if (!tpl) return "";
+  return String(tpl)
+    .replace(/%\{width\}/g, String(width))
+    .replace(/%\{height\}/g, String(height))
+    .replace(/\{width\}/g, String(width))
+    .replace(/\{height\}/g, String(height));
+}
+
 function formatDurationText(raw) {
   if (!raw) return "";
   const m = String(raw).match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i);
@@ -1488,17 +1518,20 @@ async function openChannelPage(loginRaw, hint = {}) {
   switchPage("channel");
 
   const name = hint.displayName || login;
-  channelHeaderTitle.textContent = name;
-  channelDisplayName.textContent = name;
-  channelLoginName.textContent = `@${login}`;
-  channelFollowers.textContent = "フォロワー数: 取得中...";
-  channelBio.textContent = "";
-  channelExternalLink.href = `https://www.twitch.tv/${encodeURIComponent(login)}`;
-  channelLiveBanner.hidden = true;
-  channelVideosList.innerHTML = "";
-  channelClipsList.innerHTML = "";
-  channelVideosEmpty.hidden = true;
-  channelClipsEmpty.hidden = true;
+  if (channelHeaderTitle) channelHeaderTitle.textContent = name;
+  if (channelDisplayName) channelDisplayName.textContent = name;
+  if (channelStatusLine) channelStatusLine.textContent = `@${login}`;
+  if (channelFollowers) channelFollowers.textContent = "フォロワー数: 取得中...";
+  if (channelBio) channelBio.textContent = "";
+  if (channelExternalLink) channelExternalLink.href = `https://www.twitch.tv/${encodeURIComponent(login)}`;
+  if (channelHomeHero) { channelHomeHero.innerHTML = ""; channelHomeHero.hidden = true; }
+  if (channelHomeRecentList) channelHomeRecentList.innerHTML = "";
+  if (channelHomeRecentWrap) channelHomeRecentWrap.hidden = true;
+  if (channelHomeNote) channelHomeNote.hidden = false;
+  if (channelVideosList) channelVideosList.innerHTML = "";
+  if (channelClipsList) channelClipsList.innerHTML = "";
+  if (channelVideosEmpty) channelVideosEmpty.hidden = true;
+  if (channelClipsEmpty) channelClipsEmpty.hidden = true;
   syncChannelFavButton();
 
   if (hint.thumbnail) {
@@ -1512,20 +1545,20 @@ async function openChannelPage(loginRaw, hint = {}) {
   }
 
   if (!accessToken || !isConfiguredClientId()) {
-    channelFollowers.textContent = "ログインすると詳細・アーカイブを取得できます";
+    if (channelFollowers) channelFollowers.textContent = "ログインすると詳細・アーカイブを取得できます";
     return;
   }
 
   const userRes = await twitchApiFetch(`users?login=${encodeURIComponent(login)}`);
   const user = userRes?.data?.[0];
   if (!user) {
-    channelFollowers.textContent = "チャンネル情報を取得できませんでした";
+    if (channelFollowers) channelFollowers.textContent = "チャンネル情報を取得できませんでした";
     return;
   }
   activeChannelInfo = user;
-  channelHeaderTitle.textContent = user.display_name || login;
-  channelDisplayName.textContent = user.display_name || login;
-  channelBio.textContent = user.description || "";
+  if (channelHeaderTitle) channelHeaderTitle.textContent = user.display_name || login;
+  if (channelDisplayName) channelDisplayName.textContent = user.display_name || login;
+  if (channelBio) channelBio.textContent = user.description || "";
   if (user.profile_image_url) {
     channelAvatarImg.src = user.profile_image_url;
     channelAvatarImg.hidden = false;
@@ -1540,36 +1573,85 @@ async function openChannelPage(loginRaw, hint = {}) {
   ]);
 
   const totalFollowers = folRes?.total;
-  channelFollowers.textContent = typeof totalFollowers === "number" ? `フォロワー数: ${formatViewerCount(totalFollowers)}` : "フォロワー数: --";
-
-  const stream = streamRes?.data?.[0] || null;
-  activeChannelStream = stream;
-  if (stream) {
-    channelLiveBanner.hidden = false;
-    channelLiveTitle.textContent = stream.title || "ライブ配信中";
-    channelLiveMeta.textContent = `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`;
+  if (channelFollowers) {
+    channelFollowers.textContent = typeof totalFollowers === "number" ? `${formatViewerCount(totalFollowers)}人のフォロワー` : "フォロワー数: --";
   }
 
+  const stream = streamRes?.data?.[0] || null;
   const videos = vidRes?.data || [];
-  channelVideosEmpty.hidden = videos.length > 0;
-  videos.forEach((v) => {
+  const clips = clipRes?.data || [];
+  activeChannelStream = stream;
+
+  if (stream) {
+    if (channelStatusLine) channelStatusLine.textContent = `ライブ配信中・${formatViewerCount(stream.viewer_count)}人視聴中`;
+    if (channelHomeNote) channelHomeNote.hidden = true;
+    if (channelHomeHero) {
+      const thumb = buildVideoThumbUrl(stream.thumbnail_url, 640, 360) || `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(login)}-640x360.jpg`;
+      const hero = document.createElement("button");
+      hero.type = "button";
+      hero.className = "channel-hero-card";
+      hero.innerHTML = `<div class="channel-hero-thumb-wrap"><img class="channel-hero-thumb" src="${thumb}" alt="" loading="lazy"><span class="channel-hero-live-pill">ライブ配信</span><span class="channel-hero-viewer-pill">${formatViewerCount(stream.viewer_count)}人が視聴中</span></div><div class="channel-hero-title">${stream.title || "ライブ配信中"}</div><div class="channel-hero-sub">${stream.game_name || ""}</div>`;
+      hero.addEventListener("click", () => {
+        if (channelOpenPlayerBtn) channelOpenPlayerBtn.click();
+      });
+      channelHomeHero.appendChild(hero);
+      channelHomeHero.hidden = false;
+    }
+    if (videos.length > 0 && channelHomeRecentList && channelHomeRecentWrap) {
+      videos.slice(0, 4).forEach((v) => channelHomeRecentList.appendChild(createVideoCardEl(v)));
+      channelHomeRecentWrap.hidden = false;
+    }
+  } else {
+    const latest = videos[0] || null;
+    if (channelStatusLine) {
+      channelStatusLine.textContent = latest?.created_at ? `前回の配信: ${formatRelativeTime(latest.created_at)}` : `@${login}`;
+    }
+    if (latest && channelHomeHero) {
+      if (channelHomeNote) channelHomeNote.hidden = true;
+      const thumb = buildVideoThumbUrl(latest.thumbnail_url, 640, 360);
+      const ago = formatRelativeTime(latest.created_at);
+      const hero = document.createElement("button");
+      hero.type = "button";
+      hero.className = "channel-hero-card";
+      hero.innerHTML = `<div class="channel-hero-thumb-wrap">${thumb ? `<img class="channel-hero-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="channel-hero-duration-pill">${formatDurationText(latest.duration)}</span></div><div class="channel-hero-title">${latest.title || "直近の配信アーカイブ"}</div><div class="channel-hero-sub">${ago ? ago + "・" : ""}${formatViewerCount(latest.view_count)}回視聴</div>`;
+      hero.addEventListener("click", () => {
+        if (latest.url) window.open(latest.url, "_blank", "noopener,noreferrer");
+      });
+      channelHomeHero.appendChild(hero);
+      channelHomeHero.hidden = false;
+    }
+    if (videos.length > 1 && channelHomeRecentList && channelHomeRecentWrap) {
+      videos.slice(1, 5).forEach((v) => channelHomeRecentList.appendChild(createVideoCardEl(v)));
+      channelHomeRecentWrap.hidden = false;
+    }
+  }
+
+  function createVideoCardEl(v) {
     const card = document.createElement("button");
-    card.type = "button"; card.className = "media-card";
-    const thumb = buildThumbnailUrl(v.thumbnail_url, 320, 180);
-    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${formatDurationText(v.duration)}</span></div><div class="media-meta"><div class="media-title">${v.title || "アーカイブ"}</div><div class="media-sub">${formatViewerCount(v.view_count)}回視聴</div></div>`;
+    card.type = "button";
+    card.className = "media-card";
+    const thumb = buildVideoThumbUrl(v.thumbnail_url, 320, 180);
+    const ago = formatRelativeTime(v.created_at);
+    const subText = [ago, `${formatViewerCount(v.view_count)}回視聴`].filter(Boolean).join("・");
+    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${formatDurationText(v.duration)}</span></div><div class="media-meta"><div class="media-title">${v.title || "アーカイブ"}</div><div class="media-sub">${subText}</div></div>`;
     card.addEventListener("click", () => {
       if (v.url) window.open(v.url, "_blank", "noopener,noreferrer");
     });
-    channelVideosList.appendChild(card);
-  });
+    return card;
+  }
 
-  const clips = clipRes?.data || [];
-  channelClipsEmpty.hidden = clips.length > 0;
+  if (channelVideosEmpty) channelVideosEmpty.hidden = videos.length > 0;
+  videos.forEach((v) => channelVideosList.appendChild(createVideoCardEl(v)));
+
+  if (channelClipsEmpty) channelClipsEmpty.hidden = clips.length > 0;
   clips.forEach((c) => {
     const card = document.createElement("button");
-    card.type = "button"; card.className = "media-card";
+    card.type = "button";
+    card.className = "media-card";
     const thumb = c.thumbnail_url || "";
-    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${Math.round(Number(c.duration || 0))}s</span></div><div class="media-meta"><div class="media-title">${c.title || "クリップ"}</div><div class="media-sub">${formatViewerCount(c.view_count)}回視聴</div></div>`;
+    const ago = formatRelativeTime(c.created_at);
+    const subText = [ago, `${formatViewerCount(c.view_count)}回視聴`].filter(Boolean).join("・");
+    card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${Math.round(Number(c.duration || 0))}s</span></div><div class="media-meta"><div class="media-title">${c.title || "クリップ"}</div><div class="media-sub">${subText}</div></div>`;
     card.addEventListener("click", () => {
       if (c.url) window.open(c.url, "_blank", "noopener,noreferrer");
     });

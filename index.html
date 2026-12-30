@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.6.0</span>
+          <span id="app-version-badge" class="version-badge">v9.6.1</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -174,7 +174,7 @@
 
     <!-- ========== チャンネル詳細画面 ========== -->
     <section id="view-channel" class="page-view" hidden>
-      <header class="player-topbar">
+      <header class="player-topbar channel-topbar">
         <button id="channel-back-btn" type="button" class="icon-btn" aria-label="戻る">‹</button>
         <div class="player-channel-meta">
           <div id="channel-header-title" class="player-channel-name">チャンネル</div>
@@ -184,28 +184,22 @@
         </div>
       </header>
 
-      <div class="page-scroll">
+      <div class="page-scroll channel-page-scroll">
         <div class="channel-profile-card">
           <div class="channel-profile-top">
             <img id="channel-avatar-img" class="channel-avatar-lg" alt="" hidden />
             <div id="channel-avatar-fallback" class="channel-avatar-lg-fallback">T</div>
             <div class="channel-profile-info">
               <div id="channel-display-name" class="channel-display-name">チャンネル名</div>
-              <div id="channel-login-name" class="channel-login-name">@login</div>
+              <div id="channel-status-line" class="channel-login-name">@login</div>
               <div id="channel-followers" class="channel-followers">フォロワー数: --</div>
             </div>
           </div>
           <p id="channel-bio" class="channel-bio"></p>
           <div class="channel-profile-actions">
             <button id="channel-open-player-btn" type="button" class="twitch-btn">プレイヤーで開く</button>
-            <a id="channel-external-link" class="ghost-btn small-btn" href="#" target="_blank" rel="noopener noreferrer">Twitch公式で開く</a>
+            <a id="channel-external-link" class="ghost-btn small-btn channel-external-btn" href="#" target="_blank" rel="noopener noreferrer">Twitch公式で開く</a>
           </div>
-        </div>
-
-        <div id="channel-live-banner" class="channel-live-card" hidden>
-          <div class="channel-live-badge"><span class="viewer-dot"></span>ライブ配信中</div>
-          <div id="channel-live-title" class="channel-live-title"></div>
-          <div id="channel-live-meta" class="channel-live-meta"></div>
         </div>
 
         <div class="subtabs channel-subtabs">
@@ -215,6 +209,11 @@
         </div>
 
         <div id="channel-panel-home" class="channel-panel">
+          <div id="channel-home-hero" class="channel-home-hero" hidden></div>
+          <div id="channel-home-recent-wrap" hidden>
+            <div class="channel-section-label">最近の配信アーカイブ</div>
+            <div id="channel-home-recent-list" class="media-grid"></div>
+          </div>
           <p id="channel-home-note" class="empty-note">配信情報や最新のビデオ・クリップを確認できます。</p>
         </div>
         <div id="channel-panel-videos" class="channel-panel" hidden>
