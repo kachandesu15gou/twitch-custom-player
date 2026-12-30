@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.6.7";
+const APP_VERSION = "v9.7.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -190,6 +190,9 @@ const valStatTextOpacity = document.getElementById("val-stat-text-opacity");
 let twitchPlayer = null;
 let playerReady = false;
 let pendingChannel = "";
+let playbackMode = "live"; // "live" | "vod"
+let currentVideoId = "";
+let currentVideoTitle = "";
 let currentChannel = "";
 let currentRoomId = "";
 let isLandscape = false;
@@ -652,15 +655,51 @@ function toggleFavoriteChannel() {
 }
 function openPlayerScreen(channelRaw, meta = {}) {
   if (!viewHome.hidden) lastPageBeforePlayer = "home";
-  if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
+  else if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
+  else if (viewChannel && !viewChannel.hidden) lastPageBeforePlayer = "channel";
   const ch = normalizeChannel(channelRaw); if (!ch) return;
+  playbackMode = "live";
+  currentVideoId = "";
+  currentVideoTitle = "";
   playerChannelName.textContent = meta.displayName || ch;
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
   switchPage("player"); loadChannel(ch); syncFavoriteButton();
   if (meta.autoLandscape && !isLandscape) enterLandscape();
 }
-function backFromPlayer() { if (isLandscape) exitLandscape(); switchPage(lastPageBeforePlayer || "home"); }
+
+function normalizeVideoId(raw) {
+  const s = String(raw || "").trim();
+  const m = s.match(/(?:videos\/|^v?)(\d{6,})/i);
+  return m ? m[1] : "";
+}
+
+function openVideoInPlayer(video, meta = {}) {
+  if (!viewHome.hidden) lastPageBeforePlayer = "home";
+  else if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
+  else if (viewChannel && !viewChannel.hidden) lastPageBeforePlayer = "channel";
+  const vid = normalizeVideoId(video?.id || video?.url);
+  if (!vid) return;
+  const ch = normalizeChannel(meta.channelLogin || video?.user_login || video?.user_name || activeChannelLogin || currentChannel);
+  playbackMode = "vod";
+  currentVideoId = vid;
+  currentVideoTitle = video?.title || `VOD ${vid}`;
+  if (ch) currentChannel = ch;
+  playerChannelName.textContent = meta.displayName || video?.user_name || ch || "アーカイブ";
+  const subParts = ["VOD"];
+  if (video?.duration) subParts.push(formatDurationText(video.duration));
+  if (video?.created_at) subParts.push(formatRelativeTime(video.created_at));
+  playerChannelSub.textContent = meta.subText || subParts.join("・");
+  playerChannelAvatar.textContent = (meta.displayName || video?.user_name || ch || "V").slice(0, 1).toUpperCase();
+  switchPage("player");
+  loadVideo(vid, ch, currentVideoTitle);
+  syncFavoriteButton();
+  if (meta.autoLandscape && !isLandscape) enterLandscape();
+}
+function backFromPlayer() {
+  if (isLandscape) exitLandscape();
+  switchPage(lastPageBeforePlayer || "home");
+}
 
 function saveSettings() {
   settings = {
@@ -743,10 +782,12 @@ function updateStatsOverlay() {
   }
   const items = [];
   const push = (en, v) => { if (!en) return; const na = v === "--" || v == null || v === ""; if (na && statsSettings.hideNa) return; items.push(na ? "--" : v); };
-  push(statsSettings.channel, currentChannel || "--");
+  push(statsSettings.channel, playbackMode === "vod" ? `VOD:${currentChannel || currentVideoId}` : (currentChannel || "--"));
   push(statsSettings.quality, quality === "auto" ? "自動" : quality);
-  push(statsSettings.danmaku, `弾幕:${settings.enabled ? "ON" : "OFF"}`);
-  push(statsSettings.irc, `IRC:${ircConnected ? "接続" : "切断"}`);
+  if (playbackMode === "live") {
+    push(statsSettings.danmaku, `弾幕:${settings.enabled ? "ON" : "OFF"}`);
+    push(statsSettings.irc, `IRC:${ircConnected ? "接続" : "切断"}`);
+  }
   if (statsSettings.clock) { const n = new Date(); items.push(`${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}:${String(n.getSeconds()).padStart(2,"0")}`); }
   if (statsSettings.fps) { const f = Number(stats.fps); if (Number.isFinite(f) && f > 0 && f <= 240) lastValidFps = Math.round(f); push(true, lastValidFps !== null ? `${lastValidFps}fps` : "--"); }
   if (statsSettings.latency) { const l = Number(stats.hlsLatencyBroadcaster); if (Number.isFinite(l) && l >= 0 && l <= 120) lastValidLatency = l.toFixed(1); push(true, lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--"); }
@@ -916,13 +957,62 @@ function createTwitchPlayerInstance(channel) {
   twitchPlayer = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", channel, parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
-    const targetCh = pendingChannel || currentChannel || channel; pendingChannel = "";
-    try { if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") { activePlayerChannel = targetCh; twitchPlayer.setChannel(targetCh); } twitchPlayer.play(); } catch {}
+    if (playbackMode === "live") {
+      const targetCh = pendingChannel || currentChannel || channel; pendingChannel = "";
+      try { if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") { activePlayerChannel = targetCh; twitchPlayer.setChannel(targetCh); } twitchPlayer.play(); } catch {}
+      setStatus(`「${currentChannel || targetCh}」再生準備OK`);
+    }
     refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
-    setStatus(`「${currentChannel || targetCh}」再生準備OK`);
   });
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
-  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => { setStatus(`「${currentChannel}」は現在オフラインです。`); });
+  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => { if (playbackMode === "live") setStatus(`「${currentChannel}」は現在オフラインです。`); });
+}
+
+function createTwitchVideoPlayerInstance(videoId) {
+  playerReady = false; activePlayerChannel = ""; playerBox.innerHTML = "";
+  twitchPlayer = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
+    playerReady = true;
+    try { twitchPlayer.play(); } catch {}
+    refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
+    setStatus(`アーカイブ再生準備OK`);
+  });
+  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
+}
+
+async function loadVideo(rawVideoId, channelLogin = "", title = "") {
+  const vid = normalizeVideoId(rawVideoId);
+  if (!vid) { setStatus("有効なアーカイブIDではありません。"); return; }
+  const seq = ++channelLoadSeq;
+  playbackMode = "vod";
+  currentVideoId = vid;
+  currentVideoTitle = title || `VOD ${vid}`;
+  if (channelLogin) { currentChannel = normalizeChannel(channelLogin); input.value = currentChannel; }
+  disconnectIRC();
+  clearAllDanmaku();
+  activeChatChannel = "";
+  chatFrame.src = "about:blank";
+  chatPlaceholder.textContent = "アーカイブ再生中はリアルタイムチャット／弾幕は無効です。";
+  chatPlaceholder.classList.remove("is-hidden");
+  playerPlaceholder.classList.add("is-hidden");
+  setStatus(`アーカイブを読み込み中...`);
+  const sdkOk = await waitForTwitchSdk(6000);
+  if (seq !== channelLoadSeq) return;
+  if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
+  if (twitchPlayer && playerReady && typeof twitchPlayer.setVideo === "function") {
+    try {
+      activePlayerChannel = "";
+      twitchPlayer.setVideo(String(vid));
+      twitchPlayer.play();
+      setStatus(`アーカイブを再生中`);
+    } catch {
+      createTwitchVideoPlayerInstance(vid);
+    }
+  } else {
+    createTwitchVideoPlayerInstance(vid);
+  }
+  syncAddonVisibility();
+  updateStatsOverlay();
 }
 function syncChatFrameForChannel(channel, force = false) {
   if (!channel) return;
@@ -934,7 +1024,11 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) { setStatus("チャンネル名を入力してください。"); return; }
   const seq = ++channelLoadSeq;
-  const isSameChannel = (channel === currentChannel) && !forceReload;
+  const wasVod = playbackMode === "vod";
+  playbackMode = "live";
+  currentVideoId = "";
+  currentVideoTitle = "";
+  const isSameChannel = (channel === currentChannel) && !forceReload && !wasVod;
   if (channel !== currentChannel) {
     currentRoomId = ""; thirdPartyLoadedRoomId = ""; thirdPartyEmotes = new Map();
     lastValidFps = null; lastValidLatency = null; pendingChannel = "";
@@ -1273,7 +1367,7 @@ function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
   landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
-  if (ch) { if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false }); }
+  if (playbackMode === "live" && ch) { if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false }); }
 }
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
@@ -1330,12 +1424,13 @@ hudDanmakuBtn.addEventListener("click", (e) => {
   e.stopPropagation(); settings.enabled = !settings.enabled; safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI(); updateStatsOverlay();
   if (!settings.enabled) { clearAllDanmaku(); disconnectIRC(); setStatus("弾幕をOFFにしました"); }
+  else if (playbackMode === "vod") { setStatus("アーカイブ再生中はリアルタイム弾幕は利用できません"); }
   else if (isLandscape && currentChannel) { connectIRC(currentChannel); spawnDanmaku("弾幕ON（チャット接続中）", [], { username: "System", bypassLimit: true }); }
   showOverlayControls(true);
 });
 hudMoreBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); openSettingsModal("main"); });
 const reloadStreamBtn = document.getElementById("reload-stream-btn");
-if (reloadStreamBtn) reloadStreamBtn.addEventListener("click", () => { closeSettingsModal(); if (currentChannel) loadChannel(currentChannel, { forceReload: true }); });
+if (reloadStreamBtn) reloadStreamBtn.addEventListener("click", () => { closeSettingsModal(); if (playbackMode === "vod" && currentVideoId) loadVideo(currentVideoId, currentChannel, currentVideoTitle); else if (currentChannel) loadChannel(currentChannel, { forceReload: true }); });
 
 openSettingsBtn.addEventListener("click", () => openSettingsModal("main"));
 closeSettingsBtn.addEventListener("click", closeSettingsModal);
@@ -1673,7 +1768,10 @@ async function openChannelPage(loginRaw, hint = {}) {
       hero.className = "channel-hero-card";
       hero.innerHTML = `<div class="channel-hero-thumb-wrap">${thumb ? `<img class="channel-hero-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="channel-hero-duration-pill">${formatDurationText(latest.duration)}</span></div><div class="channel-hero-title">${latest.title || "直近の配信アーカイブ"}</div><div class="channel-hero-sub">${ago ? ago + "・" : ""}${formatViewerCount(latest.view_count)}回視聴</div>`;
       hero.addEventListener("click", () => {
-        if (latest.url) window.open(latest.url, "_blank", "noopener,noreferrer");
+        openVideoInPlayer(latest, {
+          channelLogin: login,
+          displayName: activeChannelInfo?.display_name || login
+        });
       });
       channelHomeHero.appendChild(hero);
       channelHomeHero.hidden = false;
@@ -1693,7 +1791,10 @@ async function openChannelPage(loginRaw, hint = {}) {
     const subText = [ago, `${formatViewerCount(v.view_count)}回視聴`].filter(Boolean).join("・");
     card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${thumb}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${formatDurationText(v.duration)}</span></div><div class="media-meta"><div class="media-title">${v.title || "アーカイブ"}</div><div class="media-sub">${subText}</div></div>`;
     card.addEventListener("click", () => {
-      if (v.url) window.open(v.url, "_blank", "noopener,noreferrer");
+      openVideoInPlayer(v, {
+        channelLogin: login,
+        displayName: activeChannelInfo?.display_name || login
+      });
     });
     return card;
   }
