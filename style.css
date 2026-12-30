@@ -1050,7 +1050,8 @@ button {
   align-items: center;
   justify-content: center;
   background: #000;
-  padding: 0;
+  padding: 0 env(safe-area-inset-bottom) 0 env(safe-area-inset-top);
+  box-sizing: border-box;
 }
 
 .landscape-overlay.is-os-landscape .landscape-stage {
@@ -1068,6 +1069,7 @@ button {
   aspect-ratio: 16 / 9;
   background: #000;
   overflow: hidden;
+  margin: 0 auto;
 }
 
 .danmaku-layer { position: absolute; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
@@ -1340,3 +1342,43 @@ button {
 .channel-hero-duration-pill { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.78); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; }
 .channel-hero-title { font-size: 0.95rem; font-weight: 800; line-height: 1.35; color: #efeff1; }
 .channel-hero-sub { font-size: 0.8rem; color: #adadb8; }
+
+/* ===== v9.6.3 配信者アイコン・チャンネルリンク ===== */
+.stream-user-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+}
+.stream-user-link:active {
+  opacity: 0.72;
+}
+.stream-user-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #2f2f35;
+}
+.stream-user-avatar-fallback {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}

@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.6.2";
+const APP_VERSION = "v9.6.3";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -444,8 +444,39 @@ function createStreamCard(stream) {
   thumbWrap.appendChild(badge);
   const meta = document.createElement("div"); meta.className = "stream-meta";
   const userRow = document.createElement("div"); userRow.className = "stream-user-row";
-  const userName = document.createElement("span"); userName.className = "stream-user-name"; userName.textContent = stream.user_name || stream.user_login || "";
-  userRow.appendChild(userName);
+  const loginName = normalizeChannel(stream.user_login || stream.user_name);
+  const displayName = stream.user_name || stream.user_login || "";
+  const userLink = document.createElement("button");
+  userLink.type = "button";
+  userLink.className = "stream-user-link";
+  if (stream.profile_image_url) {
+    const av = document.createElement("img");
+    av.className = "stream-user-avatar";
+    av.src = stream.profile_image_url;
+    av.alt = "";
+    av.loading = "lazy";
+    av.addEventListener("error", () => {
+      const fb = document.createElement("span");
+      fb.className = "stream-user-avatar-fallback";
+      fb.textContent = displayName.slice(0, 1).toUpperCase();
+      av.replaceWith(fb);
+    });
+    userLink.appendChild(av);
+  } else {
+    const fb = document.createElement("span");
+    fb.className = "stream-user-avatar-fallback";
+    fb.textContent = displayName.slice(0, 1).toUpperCase();
+    userLink.appendChild(fb);
+  }
+  const userName = document.createElement("span");
+  userName.className = "stream-user-name";
+  userName.textContent = displayName;
+  userLink.appendChild(userName);
+  userLink.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openChannelPage(loginName, { displayName, thumbnail: stream.profile_image_url || "" });
+  });
+  userRow.appendChild(userLink);
   const title = document.createElement("div"); title.className = "stream-title"; title.textContent = stream.title || "ライブ配信中";
   const game = document.createElement("div"); game.className = "stream-game"; game.textContent = stream.game_name || "";
   meta.appendChild(userRow); meta.appendChild(title); if (stream.game_name) meta.appendChild(game);
@@ -483,6 +514,22 @@ function createQuickChannelCard(loginName, noteText = "タップして再生") {
   return btn;
 }
 
+async function attachAvatarsToStreams(streams) {
+  if (!Array.isArray(streams) || streams.length === 0) return streams;
+  const need = streams.filter((s) => s.user_id && !s.profile_image_url);
+  if (need.length === 0) return streams;
+  const uniqueIds = Array.from(new Set(need.map((s) => s.user_id))).slice(0, 100);
+  const query = uniqueIds.map((id) => `id=${encodeURIComponent(id)}`).join("&");
+  const usersRes = await twitchApiFetch(`users?${query}`);
+  const avatarMap = new Map((usersRes?.data || []).map((u) => [u.id, u.profile_image_url]));
+  streams.forEach((s) => {
+    if (!s.profile_image_url && avatarMap.has(s.user_id)) {
+      s.profile_image_url = avatarMap.get(s.user_id);
+    }
+  });
+  return streams;
+}
+
 async function renderHomeData() {
   followingLiveList.innerHTML = ""; liveStreamsList.innerHTML = "";
   if (!accessToken || !isConfiguredClientId()) {
@@ -504,7 +551,7 @@ async function renderHomeData() {
     list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
   }
   const live = await twitchApiFetch("streams?first=25&language=ja");
-  const liveList = live?.data || [];
+  const liveList = await attachAvatarsToStreams(live?.data || []);
   liveEmptyMsg.hidden = liveList.length > 0;
   liveList.forEach((s) => liveStreamsList.appendChild(createStreamCard(s)));
 }
@@ -526,7 +573,7 @@ async function renderBrowseData() {
     categoriesGrid.appendChild(card);
   });
   const live = await twitchApiFetch("streams?first=25&language=ja");
-  const liveList = live?.data || [];
+  const liveList = await attachAvatarsToStreams(live?.data || []);
   browseChannelsEmptyMsg.hidden = liveList.length > 0;
   liveList.forEach((s) => browseChannelsList.appendChild(createStreamCard(s)));
 }
@@ -534,7 +581,7 @@ async function renderBrowseData() {
 async function loadStreamsByGame(gameId) {
   browseChannelsList.innerHTML = "";
   const data = await twitchApiFetch(`streams?game_id=${encodeURIComponent(gameId)}&first=25`);
-  const list = data?.data || [];
+  const list = await attachAvatarsToStreams(data?.data || []);
   browseChannelsEmptyMsg.hidden = list.length > 0;
   list.forEach((s) => browseChannelsList.appendChild(createStreamCard(s)));
 }
