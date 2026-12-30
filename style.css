@@ -1029,7 +1029,7 @@ button {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   z-index: 1000;
   background: #000;
   overflow: hidden;
@@ -1043,7 +1043,7 @@ button {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 100vh;
+  width: 100dvh;
   height: 100vw;
   transform: translate(-50%, -50%) rotate(90deg);
   display: flex;
@@ -1382,4 +1382,9 @@ button {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+/* ===== v9.6.5 チャンネル詳細画面の二重余白修正 ===== */
+.channel-page-scroll {
+  padding: 0 0 calc(24px + env(safe-area-inset-bottom)) !important;
 }
