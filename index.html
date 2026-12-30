@@ -2,14 +2,14 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Twitch Custom Player</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.1</div>
+      <div class="brand">TCP v5.2</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -115,7 +115,7 @@
         </button>
 
         <p class="setting-note">
-          ※iOS Safariの自動再生制限で音あり起動がブロックされた場合、画面の「音ありにする」ボタンか「元のTwitch操作」で1回解除すると以降も維持されやすくなります。
+          ※iOS Safariの仕様で長押しコピーが出る場合は、自作UIモードのまま操作してください。音が出ない場合は「元のTwitch操作」で1回解除してから戻してください。
         </p>
       </div>
 
@@ -138,18 +138,36 @@
             <input id="stat-hide-na" type="checkbox" checked />
           </div>
 
-          <div class="stats-group-label">Twitch API 情報</div>
+          <div class="stats-group-label">アプリ情報（ズレない項目）</div>
+          <div class="setting-row-inline">
+            <label for="stat-channel">チャンネル名</label>
+            <input id="stat-channel" type="checkbox" checked />
+          </div>
           <div class="setting-row-inline">
             <label for="stat-quality">現在の画質</label>
             <input id="stat-quality" type="checkbox" checked />
           </div>
           <div class="setting-row-inline">
+            <label for="stat-danmaku">弾幕状態（ON/OFF）</label>
+            <input id="stat-danmaku" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-irc">IRC接続状態</label>
+            <input id="stat-irc" type="checkbox" checked />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-clock">現在時刻</label>
+            <input id="stat-clock" type="checkbox" checked />
+          </div>
+
+          <div class="stats-group-label">Twitch API 情報（参考値）</div>
+          <div class="setting-row-inline">
             <label for="stat-fps">フレームレート（FPS）</label>
-            <input id="stat-fps" type="checkbox" checked />
+            <input id="stat-fps" type="checkbox" />
           </div>
           <div class="setting-row-inline">
             <label for="stat-latency">遅延（秒）</label>
-            <input id="stat-latency" type="checkbox" checked />
+            <input id="stat-latency" type="checkbox" />
           </div>
           <div class="setting-row-inline">
             <label for="stat-buffer">バッファサイズ（秒）</label>
@@ -167,28 +185,6 @@
             <label for="stat-resolution">解像度</label>
             <input id="stat-resolution" type="checkbox" />
           </div>
-
-          <div class="stats-group-label">アプリ情報</div>
-          <div class="setting-row-inline">
-            <label for="stat-channel">チャンネル名</label>
-            <input id="stat-channel" type="checkbox" />
-          </div>
-          <div class="setting-row-inline">
-            <label for="stat-danmaku">弾幕状態（ON/OFF）</label>
-            <input id="stat-danmaku" type="checkbox" />
-          </div>
-          <div class="setting-row-inline">
-            <label for="stat-irc">IRC接続状態</label>
-            <input id="stat-irc" type="checkbox" />
-          </div>
-          <div class="setting-row-inline">
-            <label for="stat-clock">現在時刻</label>
-            <input id="stat-clock" type="checkbox" />
-          </div>
-
-          <p class="setting-note">
-            ※遅延は異常値（120秒超・負値）を自動除外し、FPSは直近の正常値のみ表示します。
-          </p>
         </div>
       </div>
 
@@ -246,7 +242,6 @@
     </div>
   </div>
 
-  <!-- Twitch Embed API（読み込み失敗時もアプリ初期化を止めない） -->
   <script src="https://player.twitch.tv/js/embed/v1.js" onerror="window.__TWITCH_SDK_FAILED__ = true;"></script>
   <script src="app.js"></script>
 </body>
