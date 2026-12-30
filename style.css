@@ -120,25 +120,16 @@ button {
   touch-action: manipulation;
 }
 
+/* 公式UI主役：iframeへのタッチを有効化 */
 .player-box,
 .player-box iframe {
   width: 100% !important;
   height: 100% !important;
   display: block;
-  pointer-events: none;
+  pointer-events: auto;
   -webkit-user-select: none !important;
   user-select: none !important;
   -webkit-touch-callout: none !important;
-}
-
-.player-container.is-native-ui .player-box,
-.player-container.is-native-ui .player-box iframe {
-  pointer-events: auto;
-}
-
-.player-container.is-native-ui .custom-hud,
-.player-container.is-native-ui .audio-unlock-btn {
-  display: none;
 }
 
 .glass-pill {
@@ -211,58 +202,38 @@ button {
   background: rgba(255, 255, 255, 0.26);
 }
 
-.custom-hud {
+/* 右下：Twitch公式の⚙/⛶のすぐ左に配置する「弾」「⋯」 */
+.native-addon-bar {
   position: absolute;
-  inset: 0;
-  z-index: 30;
-  background: transparent;
-  touch-action: manipulation;
-}
-
-.custom-hud .glass-btn {
+  right: 88px;
+  bottom: 8px;
+  z-index: 32;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
   opacity: 1;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-.custom-hud.is-controls-hidden .glass-btn {
+.native-addon-bar.is-hidden {
   opacity: 0;
+  transform: translateY(4px);
   pointer-events: none;
 }
 
-.hud-center-btn {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 60px;
-  height: 60px;
+.addon-btn {
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  font-size: 1.35rem;
-}
-
-.hud-center-btn:active {
-  transform: translate(-50%, -50%) scale(0.94);
-}
-
-.hud-right-stack {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.hud-stack-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  font-size: 0.98rem;
+  font-size: 0.9rem;
   font-weight: 700;
 }
 
-.hud-stack-btn.is-active {
-  background: rgba(145, 71, 255, 0.48);
-  border-color: rgba(255, 255, 255, 0.55);
+.addon-btn.is-active {
+  background: rgba(145, 71, 255, 0.56);
+  border-color: rgba(255, 255, 255, 0.6);
 }
 
 .restore-ui-btn {

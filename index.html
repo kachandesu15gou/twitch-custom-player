@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.2</div>
+      <div class="brand">TCP v5.3</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -31,7 +31,7 @@
           チャンネル名を入力して「再生」を押してください。
         </div>
 
-        <div id="player-container" class="player-container">
+        <div id="player-container" class="player-container is-native-ui">
           <div id="twitch-player" class="player-box"></div>
 
           <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
@@ -42,22 +42,14 @@
 
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <div id="custom-hud" class="custom-hud" aria-label="プレイヤー操作">
-            <button id="hud-play-btn" type="button" class="glass-btn hud-center-btn" aria-label="再生・停止">
-              <span id="hud-play-icon">❚❚</span>
+          <!-- Twitch公式UIに連動するフローティング操作（右下：公式⚙/⛶のすぐ左に「弾」「⋯」） -->
+          <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット">
+            <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
+              弾
             </button>
-
-            <div class="hud-right-stack">
-              <button id="hud-danmaku-btn" type="button" class="glass-btn hud-stack-btn is-active" aria-label="弾幕ON/OFF">
-                弾
-              </button>
-              <button id="hud-settings-btn" type="button" class="glass-btn hud-stack-btn" aria-label="設定">
-                ⚙
-              </button>
-              <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-stack-btn" aria-label="全画面切替">
-                ⛶
-              </button>
-            </div>
+            <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
+              ⋯
+            </button>
           </div>
 
           <button id="restore-custom-ui-btn" type="button" class="glass-btn restore-ui-btn" hidden>
@@ -110,12 +102,12 @@
         </button>
 
         <button id="toggle-native-ui-btn" type="button" class="menu-row-btn">
-          <span>下のUI（元のTwitch操作）に戻る</span>
-          <span class="menu-row-value" id="summary-native-ui">OFF</span>
+          <span>元のTwitch操作モード</span>
+          <span class="menu-row-value" id="summary-native-ui">ON</span>
         </button>
 
         <p class="setting-note">
-          ※iOS Safariの仕様で長押しコピーが出る場合は、自作UIモードのまま操作してください。音が出ない場合は「元のTwitch操作」で1回解除してから戻してください。
+          ※v5.3はTwitch公式UIを主役にし、画面タップで「弾」「⋯」が連動表示・自動収納されます。
         </p>
       </div>
 

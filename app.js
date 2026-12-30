@@ -20,13 +20,10 @@ const chatPlaceholder = document.getElementById("chat-placeholder");
 const landscapeOverlay = document.getElementById("landscape-overlay");
 const landscapeSlot = document.getElementById("landscape-player-slot");
 
-/* 自作HUDボタン */
-const customHud = document.getElementById("custom-hud");
-const hudPlayBtn = document.getElementById("hud-play-btn");
-const hudPlayIcon = document.getElementById("hud-play-icon");
+/* 公式UI連動ショートカット（「弾」「⋯」） */
+const nativeAddonBar = document.getElementById("native-addon-bar");
 const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
-const hudSettingsBtn = document.getElementById("hud-settings-btn");
-const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
+const hudMoreBtn = document.getElementById("hud-more-btn");
 const restoreCustomUiBtn = document.getElementById("restore-custom-ui-btn");
 
 /* 設定モーダル */
@@ -94,13 +91,11 @@ let pendingChannel = "";
 let currentChannel = "";
 let currentRoomId = "";
 let isLandscape = false;
-let isNativeUiMode = false;
-let isHudVisible = true;
-let hudAutoHideTimer = null;
+let isNativeUiMode = true;
+let addonAutoHideTimer = null;
 let ircSocket = null;
 let ircConnected = false;
 let laneIndex = 0;
-let isPausedState = false;
 let statsIntervalId = null;
 
 let lastValidFps = null;
@@ -341,71 +336,26 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
-function showHud(autoHide = true) {
-  if (isNativeUiMode) return;
-  isHudVisible = true;
-  customHud.classList.remove("is-controls-hidden");
-  clearTimeout(hudAutoHideTimer);
+/* 公式UI連動の「弾」「⋯」表示＆自動収納 */
+function showAddonBar(autoHide = true) {
+  nativeAddonBar.classList.remove("is-hidden");
+  clearTimeout(addonAutoHideTimer);
   if (autoHide) {
-    hudAutoHideTimer = setTimeout(() => {
-      if (!isNativeUiMode && settingsModal.hidden) {
-        isHudVisible = false;
-        customHud.classList.add("is-controls-hidden");
+    addonAutoHideTimer = setTimeout(() => {
+      if (settingsModal.hidden) {
+        nativeAddonBar.classList.add("is-hidden");
       }
     }, 3200);
-  }
-}
-
-function toggleHud() {
-  if (isNativeUiMode) return;
-  if (isHudVisible) {
-    isHudVisible = false;
-    clearTimeout(hudAutoHideTimer);
-    customHud.classList.add("is-controls-hidden");
-  } else {
-    showHud(true);
   }
 }
 
 function setNativeUiMode(enabled) {
   isNativeUiMode = enabled;
   playerContainer.classList.toggle("is-native-ui", enabled);
-  restoreCustomUiBtn.hidden = !enabled;
+  restoreCustomUiBtn.hidden = enabled;
   summaryNativeUi.textContent = enabled ? "ON" : "OFF";
-  if (enabled) {
-    audioUnlockBtn.hidden = true;
-    clearTimeout(hudAutoHideTimer);
-    setStatus("元のTwitch UIモード（操作後に「自作UIに戻す」で解除）");
-  } else {
-    showHud(true);
-    setStatus("自作UIモードに戻しました");
-  }
-}
-
-function updatePlayIcon() {
-  hudPlayIcon.textContent = isPausedState ? "▶" : "❚❚";
-}
-
-function togglePlayPause() {
-  if (!twitchPlayer || !playerReady) {
-    loadChannel(input.value);
-    return;
-  }
-  const nextPaused = !isPausedState;
-  isPausedState = nextPaused;
-  updatePlayIcon();
-  try {
-    if (nextPaused) {
-      twitchPlayer.pause();
-      setStatus("一時停止しました");
-    } else {
-      twitchPlayer.play();
-      setStatus("再生しました");
-    }
-  } catch {
-    setStatus("再生/停止の切替に失敗しました");
-  }
-  showHud(true);
+  showAddonBar(true);
+  setStatus(enabled ? "元のTwitch UIモード（弾幕/設定は連動表示）" : "補助ボタン固定モード");
 }
 
 function isPlayerMuted() {
@@ -474,8 +424,6 @@ function createTwitchPlayerInstance(channel) {
 
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
-    isPausedState = false;
-    updatePlayIcon();
     try {
       twitchPlayer.play();
     } catch {}
@@ -489,19 +437,18 @@ function createTwitchPlayerInstance(channel) {
     }
     refreshQualitySummary();
     updateStatsOverlay();
+    showAddonBar(true);
     setStatus(`「${currentChannel}」再生準備OK`);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
     playerReady = true;
-    isPausedState = false;
-    updatePlayIcon();
     audioUnlockBtn.hidden = !isPlayerMuted();
+    showAddonBar(true);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PAUSE, () => {
-    isPausedState = true;
-    updatePlayIcon();
+    showAddonBar(false);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => {
@@ -543,8 +490,6 @@ async function loadChannel(rawChannel) {
     try {
       twitchPlayer.setChannel(channel);
       twitchPlayer.play();
-      isPausedState = false;
-      updatePlayIcon();
       tryUnmute();
       setStatus(`「${channel}」へ切り替えました。`);
     } catch {
@@ -557,7 +502,7 @@ async function loadChannel(rawChannel) {
     createTwitchPlayerInstance(channel);
   }
 
-  showHud(true);
+  showAddonBar(true);
 
   if (isLandscape && settings.enabled) {
     connectIRC(channel);
@@ -945,12 +890,12 @@ function openSettingsModal(initialView = "main") {
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
   settingsModal.hidden = false;
-  clearTimeout(hudAutoHideTimer);
+  clearTimeout(addonAutoHideTimer);
 }
 
 function closeSettingsModal() {
   settingsModal.hidden = true;
-  if (!isNativeUiMode) showHud(true);
+  showAddonBar(true);
 }
 
 function syncOrientationMode() {
@@ -973,7 +918,7 @@ function enterLandscape() {
   landscapeOverlay.hidden = false;
   document.body.style.overflow = "hidden";
   syncOrientationMode();
-  showHud(true);
+  showAddonBar(true);
 
   if (channel) {
     currentChannel = channel;
@@ -992,13 +937,12 @@ function exitLandscape() {
   document.body.style.overflow = "";
   danmakuLayer.innerHTML = "";
   disconnectIRC();
-  showHud(true);
+  showAddonBar(true);
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-/* 長押しコピー／テキスト選択モード抑止（input/textarea以外） */
 function isEditableTarget(target) {
   return Boolean(target && target.closest("input, textarea"));
 }
@@ -1017,8 +961,11 @@ document.addEventListener("selectstart", (e) => {
 
 document.addEventListener("touchstart", (e) => {
   if (e.touches.length > 1) return;
-  if (!isEditableTarget(e.target) && e.target.closest("#custom-hud, #landscape-overlay")) {
+  if (!isEditableTarget(e.target)) {
     window.getSelection?.()?.removeAllRanges?.();
+  }
+  if (e.target.closest("#player-container, #landscape-overlay")) {
+    showAddonBar(true);
   }
 }, { passive: true });
 
@@ -1034,18 +981,7 @@ audioUnlockBtn.addEventListener("click", (e) => {
   try {
     twitchPlayer?.play?.();
   } catch {}
-  setStatus("音ありを試行しました（ダメな場合は「設定」→「下のUI」）");
-});
-
-customHud.addEventListener("click", (e) => {
-  if (e.target === customHud) {
-    toggleHud();
-  }
-});
-
-hudPlayBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  togglePlayPause();
+  setStatus("音ありを試行しました");
 });
 
 hudDanmakuBtn.addEventListener("click", (e) => {
@@ -1066,25 +1002,16 @@ hudDanmakuBtn.addEventListener("click", (e) => {
       setStatus("弾幕をONにしました");
     }
   }
-  showHud(true);
+  showAddonBar(true);
 });
 
-hudSettingsBtn.addEventListener("click", (e) => {
+hudMoreBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   openSettingsModal("main");
 });
 
-hudFullscreenBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  if (isLandscape) {
-    exitLandscape();
-  } else {
-    enterLandscape();
-  }
-});
-
 restoreCustomUiBtn.addEventListener("click", () => {
-  setNativeUiMode(false);
+  setNativeUiMode(true);
 });
 
 openSettingsBtn.addEventListener("click", () => openSettingsModal("main"));
@@ -1108,7 +1035,7 @@ saveSettingsBtn.addEventListener("click", () => {
 testDanmakuBtn.addEventListener("click", () => {
   saveSettings();
   if (!isLandscape) {
-    alert("全画面（右下の⛶）にすると弾幕が流れます！");
+    alert("全画面にすると弾幕が流れます！");
     return;
   }
   spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
@@ -1131,5 +1058,5 @@ Object.values(statInputs).forEach((el) => {
 
 syncSettingsUI();
 syncStatsUI();
-updatePlayIcon();
 startStatsLoop();
+showAddonBar(true);
