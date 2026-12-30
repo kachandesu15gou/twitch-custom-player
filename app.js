@@ -6,7 +6,7 @@ const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 // Twitch Developer Console で発行した Client ID をここに貼り付けます
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v6.9-dev";
+const APP_VERSION = "v6.9-dev-diagnostics";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -88,6 +88,13 @@ const viewMain = document.getElementById("settings-view-main");
 const viewQuality = document.getElementById("settings-view-quality");
 const viewStats = document.getElementById("settings-view-stats");
 const viewDanmaku = document.getElementById("settings-view-danmaku");
+const viewDiagnostics = document.getElementById("settings-view-diagnostics");
+const navDiagnosticsBtn = document.getElementById("nav-diagnostics-btn");
+const runDiagnosticsBtn = document.getElementById("run-diagnostics-btn");
+const copyDiagnosticsBtn = document.getElementById("copy-diagnostics-btn");
+const diagnosticsOutput = document.getElementById("diagnostics-output");
+const diagnosticsCopyStatus = document.getElementById("diagnostics-copy-status");
+let latestDiagnosticsText = "";
 
 const navQualityBtn = document.getElementById("nav-quality-btn");
 const navStatsBtn = document.getElementById("nav-stats-btn");
@@ -1343,11 +1350,100 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 }
 
+function safeDiagnosticValue(value) {
+  if (value === undefined || value === null || value === "") return "取得不可";
+  if (typeof value === "number" && !Number.isFinite(value)) return "取得不可";
+  return value;
+}
+
+function runPlaybackDiagnostics() {
+  const lines = [];
+  const add = (label, value) => lines.push(`${label}: ${safeDiagnosticValue(value)}`);
+  const ua = navigator.userAgent || "";
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const mediaSourceAvailable = typeof window.MediaSource !== "undefined";
+  const managedMediaSourceAvailable = typeof window.ManagedMediaSource !== "undefined";
+  const hlsMimeTypes = ["application/vnd.apple.mpegurl", "application/x-mpegURL"];
+  const hlsSupport = hlsMimeTypes.map((type) => {
+    try { return `${type}=${document.createElement("video").canPlayType(type) || "no"}`; }
+    catch { return `${type}=error`; }
+  }).join("; ");
+
+  add("Twitch Custom Player version", APP_VERSION);
+  add("診断日時", new Date().toISOString());
+  add("User-Agent", ua);
+  add("OS判定", isIOS ? "iOS/iPadOS" : (navigator.platform || "不明"));
+  add("ブラウザ言語", navigator.language);
+  add("画面", `${screen.width}x${screen.height} @${window.devicePixelRatio || 1}x`);
+  add("MediaSource API", mediaSourceAvailable ? "利用可能" : "利用不可");
+  add("ManagedMediaSource API", managedMediaSourceAvailable ? "利用可能" : "利用不可");
+  add("HLS canPlayType", hlsSupport);
+  add("document内 video要素数", document.querySelectorAll("video").length);
+  add("Twitch SDK読み込み", window.Twitch?.Player ? "あり" : "なし");
+  add("Playerインスタンス", twitchPlayer ? "あり" : "なし");
+  add("Player READY", playerReady ? "true" : "false");
+  add("再生チャンネル", currentChannel || "未選択");
+
+  let qualities = "取得不可";
+  let currentQuality = "取得不可";
+  let playbackStats = null;
+  if (twitchPlayer && playerReady) {
+    try {
+      if (typeof twitchPlayer.getQualities === "function") {
+        const result = twitchPlayer.getQualities();
+        qualities = Array.isArray(result) ? JSON.stringify(result) : String(result);
+      } else qualities = "APIなし";
+    } catch (error) { qualities = `エラー: ${error?.message || error}`; }
+    try {
+      currentQuality = typeof twitchPlayer.getQuality === "function"
+        ? JSON.stringify(twitchPlayer.getQuality()) : "APIなし";
+    } catch (error) { currentQuality = `エラー: ${error?.message || error}`; }
+    try {
+      playbackStats = typeof twitchPlayer.getPlaybackStats === "function"
+        ? twitchPlayer.getPlaybackStats() : null;
+    } catch (error) { playbackStats = { error: error?.message || String(error) }; }
+  }
+  add("getQualities()", qualities);
+  add("getQuality()", currentQuality);
+  add("getPlaybackStats()", playbackStats ? JSON.stringify(playbackStats) : (twitchPlayer && playerReady ? "APIなし/取得不可" : "プレイヤー未準備"));
+  add("注意", "Twitchプレイヤーはクロスオリジンiframeのため、親ページから内部video要素・MSE利用状況・内部HLS設定を直接確認できません。");
+  add("注意2", "この診断は環境/APIの観測結果であり、低遅延モードのON/OFF状態を直接判定するものではありません。");
+
+  latestDiagnosticsText = lines.join("\n");
+  if (diagnosticsOutput) diagnosticsOutput.textContent = latestDiagnosticsText;
+  if (copyDiagnosticsBtn) copyDiagnosticsBtn.disabled = false;
+  if (diagnosticsCopyStatus) diagnosticsCopyStatus.textContent = "診断完了。下のボタンで結果をコピーできます。";
+}
+
+async function copyPlaybackDiagnostics() {
+  if (!latestDiagnosticsText) runPlaybackDiagnostics();
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(latestDiagnosticsText);
+    } else {
+      const textarea = document.createElement("textarea");
+      textarea.value = latestDiagnosticsText;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand("copy");
+      textarea.remove();
+      if (!copied) throw new Error("copy command failed");
+    }
+    diagnosticsCopyStatus.textContent = "コピーしました！このままチャットに貼り付けてください。";
+  } catch {
+    diagnosticsCopyStatus.textContent = "自動コピーできませんでした。表示された診断結果を長押ししてコピーしてください。";
+  }
+}
+
 function showSettingsView(viewName) {
   viewMain.hidden = viewName !== "main";
   viewQuality.hidden = viewName !== "quality";
   viewStats.hidden = viewName !== "stats";
   viewDanmaku.hidden = viewName !== "danmaku";
+  viewDiagnostics.hidden = viewName !== "diagnostics";
   settingsBackBtn.hidden = viewName === "main";
 
   if (viewName === "main") {
@@ -1363,6 +1459,9 @@ function showSettingsView(viewName) {
     syncStatsUI();
   } else if (viewName === "danmaku") {
     settingsTitle.textContent = "弾幕設定";
+  } else if (viewName === "diagnostics") {
+    settingsTitle.textContent = "再生環境診断";
+    runPlaybackDiagnostics();
   }
 }
 
@@ -1620,6 +1719,9 @@ settingsBackBtn.addEventListener("click", () => showSettingsView("main"));
 navQualityBtn.addEventListener("click", () => showSettingsView("quality"));
 navStatsBtn.addEventListener("click", () => showSettingsView("stats"));
 navDanmakuBtn.addEventListener("click", () => showSettingsView("danmaku"));
+navDiagnosticsBtn.addEventListener("click", () => showSettingsView("diagnostics"));
+runDiagnosticsBtn.addEventListener("click", runPlaybackDiagnostics);
+copyDiagnosticsBtn.addEventListener("click", copyPlaybackDiagnostics);
 
 saveSettingsBtn.addEventListener("click", () => {
   saveSettings();
