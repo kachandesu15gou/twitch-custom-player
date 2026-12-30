@@ -18,7 +18,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* [hidden] 最優先ロック */
 [hidden] {
   display: none !important;
 }
@@ -80,7 +79,6 @@ button {
   font-size: 0.8rem;
 }
 
-/* ========== ホーム / 探す 共通 ========== */
 .page-view {
   display: flex;
   flex-direction: column;
@@ -104,7 +102,6 @@ button {
   -webkit-backdrop-filter: none !important;
   transform: translateZ(0);
 }
-
 
 .brand-wrap {
   display: inline-flex;
@@ -268,7 +265,6 @@ button {
   padding: 14px 4px;
 }
 
-/* 配信カードリスト（1枚目準拠：左サムネ・右メタ情報） */
 .stream-list {
   display: flex;
   flex-direction: column;
@@ -381,7 +377,6 @@ button {
   font-weight: 600;
 }
 
-/* カテゴリーグリッド（2枚目準拠：3列カード） */
 .categories-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -416,7 +411,6 @@ button {
   text-overflow: ellipsis;
 }
 
-/* ========== 下部タブバー ========== */
 .bottom-nav {
   position: fixed;
   left: 0;
@@ -460,7 +454,6 @@ button {
   font-weight: 600;
 }
 
-/* ========== プレイヤー画面（3枚目ベース） ========== */
 .player-view {
   height: 100dvh;
   max-height: 100dvh;
@@ -553,7 +546,6 @@ button {
   color: #fff;
 }
 
-/* ========== 以下、既存プレイヤー・疑似横画面・設定モーダル CSS（維持） ========== */
 .main-layout {
   display: flex;
   flex-direction: column;
@@ -582,7 +574,6 @@ button {
   -webkit-touch-callout: none !important;
   touch-action: manipulation;
 }
-
 
 .player-container,
 .landscape-player-slot,
@@ -629,7 +620,6 @@ button {
   text-overflow: ellipsis;
   pointer-events: none;
 }
-
 
 .pairing-banner,
 .pairing-notice,
@@ -727,7 +717,6 @@ button {
   font-weight: 700;
 }
 
-
 .addon-btn.is-pip-active {
   background: rgba(191, 148, 255, 0.52);
   border-color: rgba(255, 255, 255, 0.72);
@@ -742,6 +731,83 @@ button {
 .addon-btn.is-active {
   background: rgba(145, 71, 255, 0.62);
   border-color: rgba(255, 255, 255, 0.65);
+}
+
+/* フォロー中ライブクイック切替ポップオーバー */
+.player-container:not(.is-landscape) .following-switcher-popover,
+.following-switcher-popover.is-hidden {
+  display: none !important;
+}
+
+.following-switcher-popover {
+  position: absolute;
+  top: 56px;
+  right: 64px;
+  z-index: 45;
+  width: min(270px, calc(100% - 96px));
+  max-height: min(58%, 250px);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.switcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.switcher-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--accent-light);
+}
+
+.switcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.switcher-item-btn {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.switcher-item-btn.is-current {
+  background: rgba(145, 71, 255, 0.42);
+  border-color: rgba(191, 148, 255, 0.7);
+}
+
+.switcher-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.switcher-item-sub {
+  font-size: 0.7rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-wrap {
@@ -1075,8 +1141,6 @@ button {
   line-height: 1.4;
 }
 
-
-/* ===== 詳細診断UI ===== */
 .diagnostics-actions { display:flex; flex-direction:column; gap:8px; margin:10px 0; }
 .diagnostics-actions button { min-height:42px; border:0; border-radius:12px; padding:10px 14px; font-weight:700; }
 #run-diagnostics-btn { background:var(--accent, #9147ff); color:#fff; }

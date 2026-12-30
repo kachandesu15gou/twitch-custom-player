@@ -4,9 +4,8 @@ const STATS_STORAGE_KEY = "tcp_stats_overlay_v3";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
-// Twitch Developer Console で発行した Client ID をここに貼り付けます
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v6.9-dev-advanced-diagnostics";
+const APP_VERSION = "v7.0.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -54,7 +53,7 @@ const playerChannelName = document.getElementById("player-channel-name");
 const playerChannelSub = document.getElementById("player-channel-sub");
 const favoriteToggleBtn = document.getElementById("favorite-toggle-btn");
 
-// ===== 既存プレイヤー要素 =====
+// ===== プレイヤー要素 =====
 const form = document.getElementById("channel-form");
 const input = document.getElementById("channel-input");
 const statusMsg = document.getElementById("status-msg");
@@ -74,9 +73,14 @@ const landscapeSlot = document.getElementById("landscape-player-slot");
 
 const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
 const nativeAddonBar = document.getElementById("native-addon-bar");
+const hudSwitchBtn = document.getElementById("hud-switch-btn");
 const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
 const hudPipBtn = document.getElementById("hud-pip-btn");
 const hudMoreBtn = document.getElementById("hud-more-btn");
+
+const followingSwitcherPopover = document.getElementById("following-switcher-popover");
+const followingSwitcherList = document.getElementById("following-switcher-list");
+const switcherRefreshBtn = document.getElementById("switcher-refresh-btn");
 
 const openSettingsBtn = document.getElementById("open-settings-btn");
 const closeSettingsBtn = document.getElementById("close-settings-btn");
@@ -161,6 +165,8 @@ let thirdPartyLoadedRoomId = "";
 let accessToken = "";
 let currentUser = null;
 let favoriteChannels = [];
+let followingLiveCache = [];
+let switcherOpen = false;
 
 const defaultSettings = {
   enabled: true,
@@ -190,23 +196,13 @@ const defaultStatsSettings = {
 };
 
 function safeStorageGet(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  try { return window.localStorage.getItem(key); } catch { return null; }
 }
-
 function safeStorageSet(key, val) {
-  try {
-    window.localStorage.setItem(key, val);
-  } catch {}
+  try { window.localStorage.setItem(key, val); } catch {}
 }
-
 function safeStorageRemove(key) {
-  try {
-    window.localStorage.removeItem(key);
-  } catch {}
+  try { window.localStorage.removeItem(key); } catch {}
 }
 
 function loadSettings() {
@@ -214,9 +210,7 @@ function loadSettings() {
     const raw = safeStorageGet(STORAGE_KEY);
     if (!raw) return { ...defaultSettings };
     return { ...defaultSettings, ...JSON.parse(raw) };
-  } catch {
-    return { ...defaultSettings };
-  }
+  } catch { return { ...defaultSettings }; }
 }
 
 function loadStatsSettings() {
@@ -224,9 +218,7 @@ function loadStatsSettings() {
     const raw = safeStorageGet(STATS_STORAGE_KEY);
     if (!raw) return { ...defaultStatsSettings };
     return { ...defaultStatsSettings, ...JSON.parse(raw) };
-  } catch {
-    return { ...defaultStatsSettings };
-  }
+  } catch { return { ...defaultStatsSettings }; }
 }
 
 function loadFavorites() {
@@ -234,9 +226,7 @@ function loadFavorites() {
     const raw = safeStorageGet(FAV_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
 }
 
 let settings = loadSettings();
@@ -288,6 +278,7 @@ function startTwitchLogin() {
 function logoutTwitch() {
   accessToken = "";
   currentUser = null;
+  followingLiveCache = [];
   safeStorageRemove(TOKEN_STORAGE_KEY);
   syncAuthUI();
   renderHomeData();
@@ -383,7 +374,8 @@ function createStreamCard(stream) {
   btn.addEventListener("click", () => {
     openPlayerScreen(stream.user_login || stream.user_name, {
       displayName: stream.user_name || stream.user_login,
-      subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`
+      subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`,
+      autoLandscape: true
     });
   });
 
@@ -419,7 +411,7 @@ function createQuickChannelCard(loginName, noteText = "タップして再生") {
   btn.appendChild(meta);
 
   btn.addEventListener("click", () => {
-    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player" });
+    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player", autoLandscape: true });
   });
   return btn;
 }
@@ -435,9 +427,9 @@ async function renderHomeData() {
       : "ログインするか、お気に入りを追加してください。";
 
     if (favoriteChannels.length > 0) {
-      favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで再生）")));
+      favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで横画面再生）")));
     } else {
-      followingLiveList.appendChild(createQuickChannelCard("batora324", "サンプル（タップで再生）"));
+      followingLiveList.appendChild(createQuickChannelCard("batora324", "サンプル（タップで横画面再生）"));
     }
 
     liveEmptyMsg.hidden = false;
@@ -453,6 +445,7 @@ async function renderHomeData() {
   if (currentUser?.id) {
     const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
     const list = followed?.data || [];
+    followingLiveCache = list;
     followingEmptyMsg.hidden = list.length > 0;
     followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
     list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
@@ -528,7 +521,7 @@ async function performBrowseSearch(rawQuery) {
   const normalized = normalizeChannel(q);
   if (!accessToken || !isConfiguredClientId()) {
     browseSearchEmpty.hidden = true;
-    browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを再生"));
+    browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを横画面再生"));
     return;
   }
 
@@ -618,6 +611,10 @@ function openPlayerScreen(channelRaw, meta = {}) {
   switchPage("player");
   loadChannel(ch);
   syncFavoriteButton();
+
+  if (meta.autoLandscape && !isLandscape) {
+    enterLandscape();
+  }
 }
 
 function backFromPlayer() {
@@ -625,7 +622,7 @@ function backFromPlayer() {
   switchPage(lastPageBeforePlayer || "home");
 }
 
-// ===== 既存プレイヤー制御（維持） =====
+// ===== 設定・オーバーレイ =====
 function saveSettings() {
   settings = {
     enabled: optEnabled.checked,
@@ -639,17 +636,13 @@ function saveSettings() {
   };
   safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI();
-  if (!settings.enabled) {
-    danmakuLayer.innerHTML = "";
-  }
+  if (!settings.enabled) danmakuLayer.innerHTML = "";
   updateStatsOverlay();
 }
 
 function saveStatsSettings() {
   for (const key of Object.keys(statInputs)) {
-    if (statInputs[key]) {
-      statsSettings[key] = statInputs[key].checked;
-    }
+    if (statInputs[key]) statsSettings[key] = statInputs[key].checked;
   }
   safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings));
   syncStatsUI();
@@ -678,9 +671,7 @@ function syncSettingsUI() {
 
 function syncStatsUI() {
   for (const key of Object.keys(statInputs)) {
-    if (statInputs[key]) {
-      statInputs[key].checked = Boolean(statsSettings[key]);
-    }
+    if (statInputs[key]) statInputs[key].checked = Boolean(statsSettings[key]);
   }
   summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF";
   statsOverlay.hidden = !statsSettings.enabled;
@@ -707,16 +698,8 @@ function updateStatsOverlay() {
   let stats = {};
   let quality = "auto";
   if (twitchPlayer && playerReady) {
-    try {
-      if (typeof twitchPlayer.getPlaybackStats === "function") {
-        stats = twitchPlayer.getPlaybackStats() || {};
-      }
-    } catch {}
-    try {
-      if (typeof twitchPlayer.getQuality === "function") {
-        quality = twitchPlayer.getQuality() || "auto";
-      }
-    } catch {}
+    try { if (typeof twitchPlayer.getPlaybackStats === "function") stats = twitchPlayer.getPlaybackStats() || {}; } catch {}
+    try { if (typeof twitchPlayer.getQuality === "function") quality = twitchPlayer.getQuality() || "auto"; } catch {}
   }
 
   const items = [];
@@ -734,46 +717,30 @@ function updateStatsOverlay() {
 
   if (statsSettings.clock) {
     const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const ss = String(now.getSeconds()).padStart(2, "0");
-    pushStat(true, `${hh}:${mm}:${ss}`);
+    items.push(`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`);
   }
-
   if (statsSettings.fps) {
     const rawFps = Number(stats.fps);
-    if (Number.isFinite(rawFps) && rawFps > 0 && rawFps <= 240) {
-      lastValidFps = Math.round(rawFps);
-    }
+    if (Number.isFinite(rawFps) && rawFps > 0 && rawFps <= 240) lastValidFps = Math.round(rawFps);
     pushStat(true, lastValidFps !== null ? `${lastValidFps}fps` : "--");
   }
-
   if (statsSettings.latency) {
     const rawLat = Number(stats.hlsLatencyBroadcaster);
-    if (Number.isFinite(rawLat) && rawLat >= 0 && rawLat <= 120) {
-      lastValidLatency = rawLat.toFixed(1);
-    }
+    if (Number.isFinite(rawLat) && rawLat >= 0 && rawLat <= 120) lastValidLatency = rawLat.toFixed(1);
     pushStat(true, lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--");
   }
-
   if (statsSettings.buffer) {
     const rawBuf = Number(stats.bufferSize);
-    const bufText = Number.isFinite(rawBuf) && rawBuf >= 0 && rawBuf <= 120 ? `buf:${rawBuf.toFixed(1)}s` : "--";
-    pushStat(true, bufText);
+    pushStat(true, Number.isFinite(rawBuf) && rawBuf >= 0 && rawBuf <= 120 ? `buf:${rawBuf.toFixed(1)}s` : "--");
   }
-
   if (statsSettings.skipped) {
     const rawSkip = Number(stats.skippedFrames);
-    const skipText = Number.isFinite(rawSkip) && rawSkip >= 0 ? `drop:${Math.round(rawSkip)}` : "--";
-    pushStat(true, skipText);
+    pushStat(true, Number.isFinite(rawSkip) && rawSkip >= 0 ? `drop:${Math.round(rawSkip)}` : "--");
   }
-
   if (statsSettings.bitrate) {
     const rawBr = Number(stats.playbackRate);
-    const brText = Number.isFinite(rawBr) && rawBr > 0 ? `${Math.round(rawBr)}bps` : "--";
-    pushStat(true, brText);
+    pushStat(true, Number.isFinite(rawBr) && rawBr > 0 ? `${Math.round(rawBr)}bps` : "--");
   }
-
   if (statsSettings.resolution) {
     const res = typeof stats.videoResolution === "string" && stats.videoResolution.includes("x") ? stats.videoResolution : "--";
     pushStat(true, res);
@@ -783,7 +750,6 @@ function updateStatsOverlay() {
     statsOverlay.hidden = true;
     return;
   }
-
   statsOverlay.textContent = items.join("  |  ");
   statsOverlay.hidden = false;
 }
@@ -793,11 +759,20 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
+function closeFollowingSwitcher() {
+  switcherOpen = false;
+  if (followingSwitcherPopover) {
+    followingSwitcherPopover.hidden = true;
+    followingSwitcherPopover.classList.add("is-hidden");
+  }
+}
+
 function syncAddonVisibility() {
   playerContainer.classList.toggle("is-landscape", isLandscape);
   nativeAddonBar.hidden = !isLandscape;
   if (!isLandscape) {
     clearTimeout(addonAutoHideTimer);
+    closeFollowingSwitcher();
     controlsVisible = true;
     nativeAddonBar.classList.add("is-hidden");
     hudFullscreenBtn.classList.remove("is-hidden");
@@ -807,6 +782,7 @@ function syncAddonVisibility() {
 function hideOverlayControls() {
   if (!isLandscape) return;
   clearTimeout(addonAutoHideTimer);
+  closeFollowingSwitcher();
   controlsVisible = false;
   nativeAddonBar.classList.add("is-hidden");
   hudFullscreenBtn.classList.add("is-hidden");
@@ -820,12 +796,13 @@ function showOverlayControls(autoHide = true) {
     nativeAddonBar.classList.remove("is-hidden");
   } else {
     nativeAddonBar.hidden = true;
+    closeFollowingSwitcher();
   }
 
   clearTimeout(addonAutoHideTimer);
-  if (autoHide && isLandscape) {
+  if (autoHide && isLandscape && !switcherOpen && settingsModal.hidden) {
     addonAutoHideTimer = setTimeout(() => {
-      if (settingsModal.hidden && isLandscape) {
+      if (settingsModal.hidden && isLandscape && !switcherOpen) {
         hideOverlayControls();
       }
     }, 3200);
@@ -839,6 +816,118 @@ function toggleOverlayControls() {
   } else {
     showOverlayControls(true);
   }
+}
+
+async function fetchFollowingLiveStreams({ force = false } = {}) {
+  if (!accessToken || !isConfiguredClientId()) {
+    const fallback = favoriteChannels.length > 0 ? favoriteChannels : ["batora324"];
+    followingLiveCache = fallback.map((login) => ({
+      user_login: login,
+      user_name: login,
+      title: "お気に入り／候補",
+      game_name: "",
+      viewer_count: null,
+      isFallback: true
+    }));
+    return followingLiveCache;
+  }
+
+  if (!force && followingLiveCache.length > 0) return followingLiveCache;
+
+  if (!currentUser) {
+    const me = await twitchApiFetch("users");
+    currentUser = me?.data?.[0] || null;
+  }
+  if (!currentUser?.id) return [];
+
+  const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
+  followingLiveCache = followed?.data || [];
+  return followingLiveCache;
+}
+
+async function renderFollowingSwitcher({ force = false } = {}) {
+  if (!followingSwitcherList) return;
+  followingSwitcherList.innerHTML = `<div class="switcher-item-sub">読み込み中...</div>`;
+
+  const list = await fetchFollowingLiveStreams({ force });
+  followingSwitcherList.innerHTML = "";
+
+  if (!list.length) {
+    const empty = document.createElement("div");
+    empty.className = "switcher-item-sub";
+    empty.textContent = "現在ライブ中のフォロー配信はありません。";
+    followingSwitcherList.appendChild(empty);
+    return;
+  }
+
+  for (const s of list) {
+    const login = normalizeChannel(s.user_login || s.user_name);
+    if (!login) continue;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "switcher-item-btn";
+    if (login === currentChannel) btn.classList.add("is-current");
+
+    const top = document.createElement("div");
+    top.className = "switcher-item-top";
+    const nameEl = document.createElement("span");
+    nameEl.textContent = s.user_name || login;
+    const countEl = document.createElement("span");
+    countEl.textContent = s.isFallback ? "候補" : `${formatViewerCount(s.viewer_count)}人`;
+    top.appendChild(nameEl);
+    top.appendChild(countEl);
+
+    const sub = document.createElement("div");
+    sub.className = "switcher-item-sub";
+    sub.textContent = s.game_name ? `${s.game_name}・${s.title || ""}` : (s.title || "配信へ切替");
+
+    btn.appendChild(top);
+    btn.appendChild(sub);
+
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      switchChannelSeamless(login, {
+        displayName: s.user_name || login,
+        subText: s.isFallback
+          ? "Twitch Custom Player"
+          : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
+      });
+    });
+
+    followingSwitcherList.appendChild(btn);
+  }
+}
+
+async function toggleFollowingSwitcher() {
+  if (!isLandscape) return;
+  if (switcherOpen) {
+    closeFollowingSwitcher();
+    showOverlayControls(true);
+    return;
+  }
+  switcherOpen = true;
+  clearTimeout(addonAutoHideTimer);
+  followingSwitcherPopover.hidden = false;
+  followingSwitcherPopover.classList.remove("is-hidden");
+  await renderFollowingSwitcher({ force: false });
+}
+
+async function switchChannelSeamless(channelRaw, meta = {}) {
+  const ch = normalizeChannel(channelRaw);
+  if (!ch) return;
+
+  closeFollowingSwitcher();
+  playerChannelName.textContent = meta.displayName || ch;
+  playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
+  playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
+
+  await loadChannel(ch);
+
+  if (isLandscape && settings.enabled) {
+    connectIRC(ch);
+  }
+  showOverlayControls(true);
 }
 
 function waitForTwitchSdk(timeoutMs = 6000) {
@@ -870,6 +959,10 @@ function buildDirectChatFallback(channel) {
   const parentParams = parents.map((p) => `parent=${encodeURIComponent(p)}`).join("&");
   return `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?${parentParams}&darkpopout`;
 }
+
+let channelLoadSeq = 0;
+let activeChatChannel = "";
+let activePlayerChannel = "";
 
 function createTwitchPlayerInstance(channel) {
   playerReady = false;
@@ -911,16 +1004,10 @@ function createTwitchPlayerInstance(channel) {
   });
 }
 
-let channelLoadSeq = 0;
-let activeChatChannel = "";
-let activePlayerChannel = "";
-
 function syncChatFrameForChannel(channel, force = false) {
   if (!channel) return;
   const nextSrc = buildDirectChatFallback(channel);
-  if (!force && activeChatChannel === channel && chatFrame.getAttribute("src") === nextSrc) {
-    return;
-  }
+  if (!force && activeChatChannel === channel && chatFrame.getAttribute("src") === nextSrc) return;
   activeChatChannel = channel;
   chatFrame.src = nextSrc;
 }
@@ -951,7 +1038,6 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   playerPlaceholder.classList.add("is-hidden");
   chatPlaceholder.classList.add("is-hidden");
 
-  // 同一チャンネルで既にプレイヤー＆チャットが初期化済みの場合は再読み込みせず維持する
   if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
     syncAddonVisibility();
     if (isLandscape && settings.enabled && !ircConnected) {
@@ -979,9 +1065,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
       pendingChannel = "";
       twitchPlayer.setChannel(channel);
       twitchPlayer.play();
-      if (seq === channelLoadSeq) {
-        setStatus(`「${channel}」へ切り替えました。`);
-      }
+      if (seq === channelLoadSeq) setStatus(`「${channel}」へ切り替えました。`);
     } catch {
       activePlayerChannel = channel;
       createTwitchPlayerInstance(channel);
@@ -1016,31 +1100,22 @@ function refreshQualitySummary() {
   try {
     const q = twitchPlayer.getQuality();
     summaryQuality.textContent = q === "auto" || !q ? "自動" : q;
-  } catch {
-    summaryQuality.textContent = "自動";
-  }
+  } catch { summaryQuality.textContent = "自動"; }
 }
 
 function renderQualityList() {
   qualityList.innerHTML = "";
   let qualities = [];
   let current = "auto";
-
   if (twitchPlayer && playerReady) {
     try {
-      if (typeof twitchPlayer.getQualities === "function") {
-        qualities = twitchPlayer.getQualities() || [];
-      }
-      if (typeof twitchPlayer.getQuality === "function") {
-        current = twitchPlayer.getQuality() || "auto";
-      }
+      if (typeof twitchPlayer.getQualities === "function") qualities = twitchPlayer.getQualities() || [];
+      if (typeof twitchPlayer.getQuality === "function") current = twitchPlayer.getQuality() || "auto";
     } catch {}
   }
-
   if (!Array.isArray(qualities) || qualities.length === 0) {
     qualities = [{ group: "auto", name: "自動（配信・SDK取得待ち）" }];
   }
-
   for (const item of qualities) {
     const group = typeof item === "string" ? item : item.group;
     const label = getQualityLabel(item);
@@ -1051,15 +1126,11 @@ function renderQualityList() {
     btn.textContent = group === current ? `✓ ${label}` : label;
     btn.addEventListener("click", () => {
       try {
-        if (twitchPlayer && playerReady && typeof twitchPlayer.setQuality === "function") {
-          twitchPlayer.setQuality(group);
-        }
+        if (twitchPlayer && playerReady && typeof twitchPlayer.setQuality === "function") twitchPlayer.setQuality(group);
         summaryQuality.textContent = label;
         updateStatsOverlay();
         setStatus(`画質を「${label}」に変更しました`);
-      } catch {
-        setStatus("画質の変更に失敗しました");
-      }
+      } catch { setStatus("画質の変更に失敗しました"); }
       renderQualityList();
     });
     qualityList.appendChild(btn);
@@ -1076,9 +1147,7 @@ async function loadThirdPartyEmotes(roomId) {
       const res = await fetch(url, { cache: "force-cache" });
       if (!res.ok) return null;
       return await res.json();
-    } catch {
-      return null;
-    }
+    } catch { return null; }
   };
 
   const [stvGlobal, stvUser] = await Promise.all([
@@ -1093,15 +1162,8 @@ async function loadThirdPartyEmotes(roomId) {
       const host = em?.data?.host;
       if (!name || !host?.url) continue;
       const files = Array.isArray(host.files) ? host.files : [];
-      const picked =
-        files.find((f) => f.name === "2x.webp") ||
-        files.find((f) => f.name === "2x.gif") ||
-        files.find((f) => f.name === "2x.avif") ||
-        files.find((f) => f.name === "1x.webp") ||
-        files[0];
-      if (picked?.name) {
-        map.set(name, `https:${host.url}/${picked.name}`);
-      }
+      const picked = files.find((f) => f.name === "2x.webp") || files.find((f) => f.name === "2x.gif") || files.find((f) => f.name === "2x.avif") || files.find((f) => f.name === "1x.webp") || files[0];
+      if (picked?.name) map.set(name, `https:${host.url}/${picked.name}`);
     }
   };
   add7tvSet(stvGlobal?.emotes);
@@ -1115,9 +1177,7 @@ async function loadThirdPartyEmotes(roomId) {
   const addBttvList = (list) => {
     if (!Array.isArray(list)) return;
     for (const em of list) {
-      if (em?.code && em?.id) {
-        map.set(em.code, `https://cdn.betterttv.net/emote/${encodeURIComponent(em.id)}/2x`);
-      }
+      if (em?.code && em?.id) map.set(em.code, `https://cdn.betterttv.net/emote/${encodeURIComponent(em.id)}/2x`);
     }
   };
   addBttvList(bttvGlobal);
@@ -1133,40 +1193,30 @@ async function loadThirdPartyEmotes(roomId) {
       for (const em of emoticons) {
         const urls = em?.urls;
         const url = urls?.["2"] || urls?.["1"] || urls?.["4"];
-        if (em?.name && url) {
-          map.set(em.name, url.startsWith("http") ? url : `https:${url}`);
-        }
+        if (em?.name && url) map.set(em.name, url.startsWith("http") ? url : `https:${url}`);
       }
     }
   }
-
   thirdPartyEmotes = map;
 }
 
 function parseTagValue(tagsStr, key) {
   if (!tagsStr) return "";
-  const re = new RegExp(`(?:^|;)${key}=([^;]*)`);
-  const m = tagsStr.match(re);
+  const m = tagsStr.match(new RegExp(`(?:^|;)${key}=([^;]*)`));
   return m ? m[1] : "";
 }
 
 function parseEmotesTag(tagsStr) {
   const raw = parseTagValue(tagsStr, "emotes");
   if (!raw) return [];
-
   const list = [];
-  const parts = raw.split("/");
-  for (const part of parts) {
+  for (const part of raw.split("/")) {
     const [emoteId, rangesStr] = part.split(":");
     if (!emoteId || !rangesStr) continue;
-    const ranges = rangesStr.split(",");
-    for (const r of ranges) {
+    for (const r of rangesStr.split(",")) {
       const [startStr, endStr] = r.split("-");
-      const start = Number(startStr);
-      const end = Number(endStr);
-      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) {
-        list.push({ id: emoteId, start, end });
-      }
+      const start = Number(startStr), end = Number(endStr);
+      if (!Number.isNaN(start) && !Number.isNaN(end) && end >= start) list.push({ id: emoteId, start, end });
     }
   }
   list.sort((a, b) => a.start - b.start);
@@ -1183,21 +1233,16 @@ function buildDanmakuContent(text, emotes) {
       frag.appendChild(document.createTextNode(chunk));
       return;
     }
-    const tokens = chunk.split(/(\s+)/);
-    for (const tok of tokens) {
+    for (const tok of chunk.split(/(\s+)/)) {
       if (!tok) continue;
       const url = thirdPartyEmotes.get(tok);
       if (url) {
         const img = document.createElement("img");
         img.className = "danmaku-emote";
-        img.src = url;
-        img.alt = tok;
-        img.decoding = "async";
+        img.src = url; img.alt = tok; img.decoding = "async";
         img.style.height = `${emoteHeight}px`;
         frag.appendChild(img);
-      } else {
-        frag.appendChild(document.createTextNode(tok));
-      }
+      } else frag.appendChild(document.createTextNode(tok));
     }
   };
 
@@ -1209,46 +1254,34 @@ function buildDanmakuContent(text, emotes) {
   let cursor = 0;
   for (const em of emotes) {
     if (em.start < cursor) continue;
-    if (em.start > cursor) {
-      appendTextWithThirdParty(text.slice(cursor, em.start));
-    }
+    if (em.start > cursor) appendTextWithThirdParty(text.slice(cursor, em.start));
     const img = document.createElement("img");
     img.className = "danmaku-emote";
     img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
-    img.alt = text.slice(em.start, em.end + 1);
-    img.decoding = "async";
+    img.alt = text.slice(em.start, em.end + 1); img.decoding = "async";
     img.style.height = `${emoteHeight}px`;
     frag.appendChild(img);
     cursor = em.end + 1;
   }
-
-  if (cursor < text.length) {
-    appendTextWithThirdParty(text.slice(cursor));
-  }
+  if (cursor < text.length) appendTextWithThirdParty(text.slice(cursor));
   return frag;
 }
 
 function isOverMaxChars(text) {
   const limit = Number(settings.maxChars) || 0;
-  if (limit <= 0) return false;
-  return Array.from(text).length > limit;
+  return limit > 0 && Array.from(text).length > limit;
 }
 
 function isBlockedByNG(text) {
   if (!settings.ngWords) return false;
-  const words = settings.ngWords
-    .split(",")
-    .map((w) => w.trim().toLowerCase())
-    .filter(Boolean);
+  const words = settings.ngWords.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
   const lower = text.toLowerCase();
   return words.some((w) => lower.includes(w));
 }
 
 function spawnDanmaku(text, emotes = [], { bypassLimit = false } = {}) {
-  if (!isLandscape || !settings.enabled) return;
-  if (!text) return;
-  if (!bypassLimit && isOverMaxChars(text)) return;
-  if (!bypassLimit && isBlockedByNG(text)) return;
+  if (!isLandscape || !settings.enabled || !text) return;
+  if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return;
 
   const el = document.createElement("div");
   el.className = "danmaku-item";
@@ -1269,18 +1302,13 @@ function spawnDanmaku(text, emotes = [], { bypassLimit = false } = {}) {
 
   const itemWidth = el.offsetWidth || 240;
   el.style.setProperty("--move-distance", `-${layerWidth + itemWidth + 40}px`);
-
-  el.addEventListener("animationend", () => {
-    el.remove();
-  });
+  el.addEventListener("animationend", () => el.remove());
 }
 
 function disconnectIRC() {
   ircConnected = false;
   if (ircSocket) {
-    try {
-      ircSocket.close();
-    } catch {}
+    try { ircSocket.close(); } catch {}
     ircSocket = null;
   }
   updateStatsOverlay();
@@ -1305,37 +1333,29 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 
   ws.addEventListener("message", (event) => {
-    const lines = String(event.data).split("\r\n");
-    for (const line of lines) {
+    for (const line of String(event.data).split("\r\n")) {
       if (!line) continue;
       if (line.startsWith("PING ")) {
         ws.send(line.replace("PING", "PONG"));
         continue;
       }
       if (line.includes(" PRIVMSG #")) {
-        let tagsStr = "";
-        let rest = line;
+        let tagsStr = "", rest = line;
         if (rest.startsWith("@")) {
-          const spaceIdx = rest.indexOf(" ");
-          if (spaceIdx !== -1) {
-            tagsStr = rest.slice(1, spaceIdx);
-            rest = rest.slice(spaceIdx + 1);
-          }
+          const sp = rest.indexOf(" ");
+          if (sp !== -1) { tagsStr = rest.slice(1, sp); rest = rest.slice(sp + 1); }
         }
         const roomId = parseTagValue(tagsStr, "room-id");
         if (roomId && roomId !== currentRoomId) {
           currentRoomId = roomId;
           loadThirdPartyEmotes(roomId);
         }
-
         const idx = rest.indexOf(" PRIVMSG #");
         if (idx === -1) continue;
         const after = rest.slice(idx);
         const msgStart = after.indexOf(" :");
         if (msgStart !== -1) {
-          const msg = after.slice(msgStart + 2).trim();
-          const emotes = parseEmotesTag(tagsStr);
-          spawnDanmaku(msg, emotes);
+          spawnDanmaku(after.slice(msgStart + 2).trim(), parseEmotesTag(tagsStr));
         }
       }
     }
@@ -1350,31 +1370,18 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 }
 
-
-// ===== 詳細な再生環境診断（親ページから観測可能な範囲） =====
-function diagnosticSafeCall(fn) {
-  try { return fn(); } catch (e) { return { error: String(e && e.message || e) }; }
-}
+// ===== 詳細診断 =====
+function diagnosticSafeCall(fn) { try { return fn(); } catch (e) { return { error: String(e && e.message || e) }; } }
 function diagnosticJson(value) {
-  try { return JSON.stringify(value, (key, val) => {
-    if (typeof val === "function") return `[function ${val.name || "anonymous"}]`;
-    if (val instanceof Error) return { name: val.name, message: val.message };
-    return val;
-  }, 2); } catch (e) { return String(value); }
+  try { return JSON.stringify(value, (k, v) => typeof v === "function" ? `[function ${v.name || "anonymous"}]` : v instanceof Error ? { name: v.name, message: v.message } : v, 2); } catch (e) { return String(value); }
 }
 function diagnosticMediaTypeSupport() {
   const video = document.createElement("video");
-  const types = [
-    'application/vnd.apple.mpegurl', 'application/x-mpegURL',
-    'video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.64002A"',
-    'video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"',
-    'video/mp4; codecs="vp09.00.10.08"', 'video/webm; codecs="vp9"',
-    'video/webm; codecs="av01.0.04M.08"', 'audio/mp4; codecs="mp4a.40.2"'
-  ];
+  const types = ['application/vnd.apple.mpegurl','application/x-mpegURL','video/mp4; codecs="avc1.42E01E"','video/mp4; codecs="avc1.64002A"','video/mp4; codecs="hvc1.1.6.L93.B0"','video/mp4; codecs="hev1.1.6.L93.B0"','video/mp4; codecs="vp09.00.10.08"','video/webm; codecs="vp9"','video/webm; codecs="av01.0.04M.08"','audio/mp4; codecs="mp4a.40.2"'];
   return Object.fromEntries(types.map(t => [t, diagnosticSafeCall(() => video.canPlayType(t))]));
 }
 async function diagnosticDecodeCapabilities() {
-  if (!navigator.mediaCapabilities || !navigator.mediaCapabilities.decodingInfo) return "MediaCapabilities.decodingInfo: 非対応";
+  if (!navigator.mediaCapabilities?.decodingInfo) return "MediaCapabilities.decodingInfo: 非対応";
   const configs = [
     { name:"H.264 1080p60", type:"file", video:{contentType:'video/mp4; codecs="avc1.64002A"', width:1920,height:1080,bitrate:6000000,framerate:60}},
     { name:"H.264 720p60", type:"file", video:{contentType:'video/mp4; codecs="avc1.4D4020"', width:1280,height:720,bitrate:3500000,framerate:60}},
@@ -1384,49 +1391,17 @@ async function diagnosticDecodeCapabilities() {
   ];
   const out = {};
   for (const c of configs) {
-    try {
-      const result = await navigator.mediaCapabilities.decodingInfo(c);
-      out[c.name] = { supported:result.supported, smooth:result.smooth, powerEfficient:result.powerEfficient };
-    } catch (e) { out[c.name] = { error:String(e.message || e) }; }
+    try { const r = await navigator.mediaCapabilities.decodingInfo(c); out[c.name] = { supported:r.supported, smooth:r.smooth, powerEfficient:r.powerEfficient }; }
+    catch (e) { out[c.name] = { error:String(e.message || e) }; }
   }
   return out;
 }
 async function runAdvancedPlaybackDiagnostics() {
   if (!diagnosticsStatus || !diagnosticsOutput) return;
-  runDiagnosticsBtn.disabled = true;
-  copyDiagnosticsBtn.disabled = true;
+  runDiagnosticsBtn.disabled = true; copyDiagnosticsBtn.disabled = true;
   diagnosticsStatus.textContent = "診断中… 再生統計を複数回サンプリングしています。";
-  const started = new Date();
-  const nav = navigator;
-  const uaData = nav.userAgentData ? diagnosticSafeCall(() => ({
-    platform:nav.userAgentData.platform, mobile:nav.userAgentData.mobile,
-    brands:nav.userAgentData.brands
-  })) : "User-Agent Client Hints: 非対応";
-  const msrc = window.MediaSource;
-  const mms = window.ManagedMediaSource;
-  const mediaSource = {
-    MediaSource:!!msrc, ManagedMediaSource:!!mms,
-    MediaSource_isTypeSupported: msrc && typeof msrc.isTypeSupported === "function" ? {
-      mp4_avc:diagnosticSafeCall(()=>msrc.isTypeSupported('video/mp4; codecs="avc1.64002A"')),
-      mp4_hevc:diagnosticSafeCall(()=>msrc.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')),
-      webm_vp9:diagnosticSafeCall(()=>msrc.isTypeSupported('video/webm; codecs="vp09.00.10.08"'))
-    } : "非対応",
-    ManagedMediaSource_isTypeSupported: mms && typeof mms.isTypeSupported === "function" ? {
-      mp4_avc:diagnosticSafeCall(()=>mms.isTypeSupported('video/mp4; codecs="avc1.64002A"')),
-      mp4_hevc:diagnosticSafeCall(()=>mms.isTypeSupported('video/mp4; codecs="hvc1.1.6.L93.B0"')),
-      webm_vp9:diagnosticSafeCall(()=>mms.isTypeSupported('video/webm; codecs="vp09.00.10.08"'))
-    } : "非対応"
-  };
-  const iframeInfo = Array.from(document.querySelectorAll("iframe")).map((f,i)=>({
-    index:i, title:f.title || "", name:f.name || "",
-    srcOrigin:diagnosticSafeCall(()=>new URL(f.src,location.href).origin),
-    srcPath:diagnosticSafeCall(()=>new URL(f.src,location.href).pathname),
-    sandbox:f.getAttribute("sandbox"), allow:f.getAttribute("allow"),
-    width:f.clientWidth,height:f.clientHeight,
-    sameOrigin:diagnosticSafeCall(()=>f.contentWindow.location.origin === location.origin)
-  }));
+  const started = new Date(), nav = navigator;
   const sampleStats = [];
-  const sampleQualities = [];
   for (let i=0;i<5;i++) {
     const sample = { at:new Date().toISOString(), ready:playerReady, channel:currentChannel || "" };
     if (twitchPlayer && playerReady) {
@@ -1438,88 +1413,25 @@ async function runAdvancedPlaybackDiagnostics() {
       sample.volume = diagnosticSafeCall(()=>twitchPlayer.getVolume?.() ?? null);
     } else sample.note = "Twitch Player未READY";
     sampleStats.push(sample);
-    await new Promise(resolve=>setTimeout(resolve,1200));
+    await new Promise(r=>setTimeout(r,1200));
   }
-  const perfResources = diagnosticSafeCall(()=>performance.getEntriesByType("resource")
-    .filter(e=>/twitch|ttvnw|jtvnw|cloudfront|amazonaws/i.test(e.name))
-    .slice(-80).map(e=>({
-      origin:diagnosticSafeCall(()=>new URL(e.name).origin),
-      path:diagnosticSafeCall(()=>new URL(e.name).pathname),
-      initiatorType:e.initiatorType, duration:Math.round(e.duration),
-      transferSize:e.transferSize || 0, encodedBodySize:e.encodedBodySize || 0,
-      decodedBodySize:e.decodedBodySize || 0
-    })));
-  const connection = nav.connection || nav.mozConnection || nav.webkitConnection;
-  const battery = nav.getBattery ? await diagnosticSafeCall(()=>nav.getBattery().then(b=>({
-    charging:b.charging, level:b.level, chargingTime:b.chargingTime, dischargingTime:b.dischargingTime
-  }))) : "Battery API非対応";
-  const storage = nav.storage?.estimate ? await diagnosticSafeCall(()=>nav.storage.estimate()) : "Storage estimate非対応";
-  const webgl = diagnosticSafeCall(()=>{
-    const c=document.createElement("canvas");
-    const gl=c.getContext("webgl") || c.getContext("experimental-webgl");
-    if(!gl) return "WebGL非対応";
-    const ext=gl.getExtension("WEBGL_debug_renderer_info");
-    return {version:gl.getParameter(gl.VERSION), shadingLanguage:gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
-      vendor:gl.getParameter(gl.VENDOR), renderer:gl.getParameter(gl.RENDERER),
-      unmaskedVendor:ext?gl.getParameter(ext.UNMASKED_VENDOR_WEBGL):"取得不可",
-      unmaskedRenderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):"取得不可"};
-  });
   const report = {
     reportTitle:"Twitch Custom Player 詳細再生環境診断",
-    app:{version:APP_VERSION,channel:currentChannel || null,parentOrigin:location.origin,
-      pageURL:location.href.split("?")[0],startedAt:started.toISOString(),finishedAt:new Date().toISOString()},
-    browser:{userAgent:nav.userAgent,platform:nav.platform,vendor:nav.vendor,
-      language:nav.language,languages:nav.languages,cookieEnabled:nav.cookieEnabled,
-      doNotTrack:nav.doNotTrack,hardwareConcurrency:nav.hardwareConcurrency,
-      deviceMemory:nav.deviceMemory || "非公開",maxTouchPoints:nav.maxTouchPoints,
-      pdfViewerEnabled:nav.pdfViewerEnabled,userAgentData:uaData},
-    display:{screen:{width:screen.width,height:screen.height,availWidth:screen.availWidth,availHeight:screen.availHeight,
-      colorDepth:screen.colorDepth,pixelDepth:screen.pixelDepth},inner:{width:innerWidth,height:innerHeight},
-      devicePixelRatio,orientation:screen.orientation?.type || "不明",
-      visibilityState:document.visibilityState,online:navigator.onLine,
-      reducedMotion:matchMedia("(prefers-reduced-motion: reduce)").matches,
-      colorScheme:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"},
-    network:connection?{effectiveType:connection.effectiveType,type:connection.type,
-      downlink:connection.downlink,rtt:connection.rtt,saveData:connection.saveData}:"Network Information API非対応",
-    platformCapabilities:{mediaSource,managedMediaSource:!!mms,
-      hlsCanPlayType:diagnosticMediaTypeSupport(),
-      mediaCapabilities:await diagnosticDecodeCapabilities(),
-      requestVideoFrameCallback:"requestVideoFrameCallback" in HTMLVideoElement.prototype,
-      pictureInPicture:"pictureInPictureEnabled" in document,
-      documentPictureInPicture:!!window.documentPictureInPicture,
-      fullscreen:!!(document.fullscreenEnabled || document.webkitFullscreenEnabled),
-      webRTC:!!(window.RTCPeerConnection),webGL:webgl,
-      serviceWorker:!!nav.serviceWorker,storageEstimate:storage,battery},
-    page:{videoElements:document.querySelectorAll("video").length,
-      audioElements:document.querySelectorAll("audio").length,iframes:iframeInfo,
-      scripts:Array.from(document.scripts).map(s=>s.src).filter(Boolean).filter(s=>/twitch|player/i.test(s)).map(s=>diagnosticSafeCall(()=>({origin:new URL(s).origin,path:new URL(s).pathname}))),
-      resourceTiming:perfResources},
-    twitchSDK:{loaded:!!window.Twitch,playerExists:!!twitchPlayer,ready:playerReady,
-      channel:diagnosticSafeCall(()=>twitchPlayer?.getChannel?.() || currentChannel || null),
-      apiMethods:twitchPlayer?["getQualities","getQuality","setQuality","getPlaybackStats","isPaused","getMuted","getVolume","getChannel","play","pause"]
-        .reduce((o,k)=>(o[k]=typeof twitchPlayer[k],o),{}):{},
-      samples:sampleStats},
-    notes:[
-      "この診断は親ページから観測できる情報を収集します。Twitchのクロスオリジンiframe内部のvideo要素、MediaSourceインスタンス、HLS.jsインスタンス、実際のMSE/ネイティブHLS選択は直接読めません。",
-      "MediaSource/ManagedMediaSourceのisTypeSupportedはブラウザAPIの対応判定であり、TwitchがそのAPIを実際に使用した証明ではありません。",
-      "Resource TimingはブラウザのTiming-Allow-Originやプライバシー制限によりサイズ・詳細が0または欠落する場合があります。"
-    ]
+    app:{version:APP_VERSION,channel:currentChannel || null,parentOrigin:location.origin,startedAt:started.toISOString(),finishedAt:new Date().toISOString()},
+    browser:{userAgent:nav.userAgent,platform:nav.platform,language:nav.language,hardwareConcurrency:nav.hardwareConcurrency,maxTouchPoints:nav.maxTouchPoints},
+    display:{screen:{width:screen.width,height:screen.height},inner:{width:innerWidth,height:innerHeight},devicePixelRatio,orientation:screen.orientation?.type || "不明"},
+    platformCapabilities:{hlsCanPlayType:diagnosticMediaTypeSupport(),mediaCapabilities:await diagnosticDecodeCapabilities()},
+    twitchSDK:{loaded:!!window.Twitch,playerExists:!!twitchPlayer,ready:playerReady,samples:sampleStats}
   };
   latestDiagnosticsText = diagnosticJson(report);
   diagnosticsOutput.textContent = latestDiagnosticsText;
-  diagnosticsStatus.textContent = "診断完了。複数回の再生統計を取得しました。";
-  copyDiagnosticsBtn.disabled = false;
-  runDiagnosticsBtn.disabled = false;
+  diagnosticsStatus.textContent = "診断完了。";
+  copyDiagnosticsBtn.disabled = false; runDiagnosticsBtn.disabled = false;
 }
 async function copyAdvancedDiagnostics() {
   if (!latestDiagnosticsText) return;
-  try {
-    await navigator.clipboard.writeText(latestDiagnosticsText);
-    diagnosticsStatus.textContent = "診断結果をコピーしました。";
-  } catch (e) {
-    diagnosticsOutput.focus?.();
-    diagnosticsStatus.textContent = "自動コピーできません。結果欄を長押し／選択してコピーしてください。";
-  }
+  try { await navigator.clipboard.writeText(latestDiagnosticsText); diagnosticsStatus.textContent = "診断結果をコピーしました。"; }
+  catch { diagnosticsStatus.textContent = "自動コピーできません。結果欄を長押ししてコピーしてください。"; }
 }
 
 function showSettingsView(viewName) {
@@ -1529,30 +1441,16 @@ function showSettingsView(viewName) {
   viewDanmaku.hidden = viewName !== "danmaku";
   viewDiagnostics.hidden = viewName !== "diagnostics";
   settingsBackBtn.hidden = viewName === "main";
-
-  if (viewName === "main") {
-    settingsTitle.textContent = "設定";
-    refreshQualitySummary();
-    syncSettingsUI();
-    syncStatsUI();
-  } else if (viewName === "quality") {
-    settingsTitle.textContent = "画質選択";
-    renderQualityList();
-  } else if (viewName === "stats") {
-    settingsTitle.textContent = "情報オーバーレイ";
-    syncStatsUI();
-  } else if (viewName === "danmaku") {
-    settingsTitle.textContent = "弾幕設定";
-  } else if (viewName === "diagnostics") {
-    settingsTitle.textContent = "詳細な再生環境診断";
-  }
+  if (viewName === "main") { settingsTitle.textContent = "設定"; refreshQualitySummary(); syncSettingsUI(); syncStatsUI(); }
+  else if (viewName === "quality") { settingsTitle.textContent = "画質選択"; renderQualityList(); }
+  else if (viewName === "stats") { settingsTitle.textContent = "情報オーバーレイ"; syncStatsUI(); }
+  else if (viewName === "danmaku") { settingsTitle.textContent = "弾幕設定"; }
+  else if (viewName === "diagnostics") { settingsTitle.textContent = "詳細な再生環境診断"; }
 }
 
 function openSettingsModal(initialView = "main") {
-  syncSettingsUI();
-  syncStatsUI();
-  refreshQualitySummary();
-  showSettingsView(initialView);
+  closeFollowingSwitcher();
+  syncSettingsUI(); syncStatsUI(); refreshQualitySummary(); showSettingsView(initialView);
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
   settingsModal.hidden = false;
@@ -1572,9 +1470,7 @@ function syncOrientationMode() {
   }
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
-  if (!settingsModal.hidden) {
-    settingsModal.classList.toggle("is-landscape", !osIsLandscape);
-  }
+  if (!settingsModal.hidden) settingsModal.classList.toggle("is-landscape", !osIsLandscape);
 }
 
 function enterLandscape() {
@@ -1588,18 +1484,14 @@ function enterLandscape() {
   showOverlayControls(true);
 
   if (channel) {
-    if (channel !== currentChannel) {
-      loadChannel(channel);
-    } else if (settings.enabled && !ircConnected) {
-      connectIRC(channel, { showStatus: false });
-    }
-  } else {
-    setStatus("全画面中（チャンネル未指定：弾幕テストは可能）");
-  }
+    if (channel !== currentChannel) loadChannel(channel);
+    else if (settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
+  } else setStatus("全画面中（チャンネル未指定：弾幕テストは可能）");
 }
 
 function exitLandscape() {
   isLandscape = false;
+  closeFollowingSwitcher();
   settingsModal.classList.remove("is-landscape");
   landscapeOverlay.classList.remove("is-os-landscape");
   playerWrap.appendChild(playerContainer);
@@ -1614,27 +1506,17 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-
 function findBestVideoForPip() {
   const candidates = [];
-  if (playerBox) {
-    candidates.push(...playerBox.querySelectorAll("video"));
-  }
-  const iframes = playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [];
-  for (const frame of iframes) {
-    try {
-      if (frame.contentDocument) {
-        candidates.push(...frame.contentDocument.querySelectorAll("video"));
-      }
-    } catch {}
+  if (playerBox) candidates.push(...playerBox.querySelectorAll("video"));
+  for (const frame of (playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [])) {
+    try { if (frame.contentDocument) candidates.push(...frame.contentDocument.querySelectorAll("video")); } catch {}
   }
   return candidates.find((v) => typeof v.requestPictureInPicture === "function") || null;
 }
 
 function syncPipButtonState() {
-  if (!hudPipBtn) return;
-  const active = Boolean(document.pictureInPictureElement);
-  hudPipBtn.classList.toggle("is-pip-active", active);
+  if (hudPipBtn) hudPipBtn.classList.toggle("is-pip-active", Boolean(document.pictureInPictureElement));
 }
 
 async function togglePictureInPicture() {
@@ -1645,7 +1527,6 @@ async function togglePictureInPicture() {
       setStatus("ピクチャインピクチャを終了しました");
       return;
     }
-
     const videoEl = findBestVideoForPip();
     if (videoEl && !videoEl.disablePictureInPicture) {
       await videoEl.requestPictureInPicture();
@@ -1653,100 +1534,64 @@ async function togglePictureInPicture() {
       setStatus("ピクチャインピクチャを開始しました");
       return;
     }
-
-    // iOS Safari やクロスオリジン iframe 制限で外部JSから直接 PiP を開けない場合の案内
-    setStatus("iOS Safari / 埋め込み制限により外部ボタンからは直接PiPを開けません（横画面＋弾幕または動画内の公式PiPをご利用ください）");
-    if (!isLandscape) {
-      enterLandscape();
-    }
+    setStatus("iOS Safari / 埋め込み制限により外部ボタンからは直接PiPを開けません");
+    if (!isLandscape) enterLandscape();
   } catch {
-    setStatus("この環境では外部ボタンからPiPを起動できません（動画内の公式PiP操作をお試しください）");
-  } finally {
-    syncPipButtonState();
-  }
+    setStatus("この環境では外部ボタンからPiPを起動できません");
+  } finally { syncPipButtonState(); }
 }
 
 document.addEventListener("enterpictureinpicture", syncPipButtonState);
 document.addEventListener("leavepictureinpicture", syncPipButtonState);
 
-
 function dismissPairingPrompts() {
-  const nodes = document.querySelectorAll('[class*="pairing"], [id*="pairing"]');
-  nodes.forEach((el) => {
-    if (el && el.style) {
-      el.style.display = "none";
-      el.setAttribute("hidden", "");
-    }
+  document.querySelectorAll('[class*="pairing"], [id*="pairing"]').forEach((el) => {
+    if (el?.style) { el.style.display = "none"; el.setAttribute("hidden", ""); }
   });
 }
-
-["scroll", "touchmove", "resize", "orientationchange"].forEach((ev) => {
-  window.addEventListener(ev, dismissPairingPrompts, { passive: true });
-});
+["scroll", "touchmove", "resize", "orientationchange"].forEach((ev) => window.addEventListener(ev, dismissPairingPrompts, { passive: true }));
 document.addEventListener("DOMContentLoaded", dismissPairingPrompts);
 
-function isEditableTarget(target) {
-  return Boolean(target && target.closest("input, textarea"));
-}
-
-document.addEventListener("contextmenu", (e) => {
-  if (!isEditableTarget(e.target)) {
-    e.preventDefault();
-  }
-});
-
-document.addEventListener("selectstart", (e) => {
-  if (!isEditableTarget(e.target)) {
-    e.preventDefault();
-  }
-});
-
+function isEditableTarget(target) { return Boolean(target && target.closest("input, textarea")); }
+document.addEventListener("contextmenu", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
+document.addEventListener("selectstart", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
 document.addEventListener("touchstart", (e) => {
-  if (isLandscape && e.touches.length > 1) {
-    e.preventDefault();
-    return;
-  }
-  if (e.touches.length > 1) return;
-  if (!isEditableTarget(e.target)) {
-    window.getSelection?.()?.removeAllRanges?.();
-  }
+  if (isLandscape && e.touches.length > 1) { e.preventDefault(); return; }
+  if (e.touches.length <= 1 && !isEditableTarget(e.target)) window.getSelection?.()?.removeAllRanges?.();
 }, { passive: false });
-
 document.addEventListener("touchmove", (e) => {
   if (!isLandscape) return;
-  if (e.target && e.target.closest("#settings-modal .settings-view")) return;
-  if (e.touches.length > 1 || !e.target.closest("#player-container")) {
-    e.preventDefault();
-  }
+  if (e.target?.closest("#settings-modal .settings-view, #following-switcher-list")) return;
+  if (e.touches.length > 1 || !e.target.closest("#player-container")) e.preventDefault();
 }, { passive: false });
-
-["gesturestart", "gesturechange", "gestureend"].forEach((evtName) => {
-  document.addEventListener(evtName, (e) => {
-    if (isLandscape) {
-      e.preventDefault();
-    }
-  }, { passive: false });
-});
+["gesturestart", "gesturechange", "gestureend"].forEach((evtName) => document.addEventListener(evtName, (e) => { if (isLandscape) e.preventDefault(); }, { passive: false }));
 
 landscapeOverlay.addEventListener("click", (e) => {
   if (!isLandscape) return;
-  if (e.target.closest("#right-control-stack, #settings-modal, #player-container")) return;
+  if (e.target.closest("#right-control-stack, #following-switcher-popover, #settings-modal, #player-container")) return;
   toggleOverlayControls();
 });
 
-form.addEventListener("submit", (e) => {
-  e.preventDefault();
-  loadChannel(input.value);
-});
+form.addEventListener("submit", (e) => { e.preventDefault(); loadChannel(input.value); });
 
 hudFullscreenBtn.addEventListener("click", (e) => {
   e.stopPropagation();
-  if (isLandscape) {
-    exitLandscape();
-  } else {
-    enterLandscape();
-  }
+  if (isLandscape) exitLandscape(); else enterLandscape();
 });
+
+if (hudSwitchBtn) {
+  hudSwitchBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleFollowingSwitcher();
+  });
+}
+
+if (switcherRefreshBtn) {
+  switcherRefreshBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    renderFollowingSwitcher({ force: true });
+  });
+}
 
 if (hudPipBtn) {
   hudPipBtn.classList.add("is-pip-btn");
@@ -1767,31 +1612,21 @@ hudDanmakuBtn.addEventListener("click", (e) => {
     danmakuLayer.innerHTML = "";
     disconnectIRC();
     setStatus("弾幕をOFFにしました");
-  } else {
-    if (isLandscape && currentChannel) {
-      connectIRC(currentChannel);
-      spawnDanmaku("弾幕ON（チャット接続中）", [], { bypassLimit: true });
-    } else {
-      setStatus("弾幕をONにしました");
-    }
-  }
+  } else if (isLandscape && currentChannel) {
+    connectIRC(currentChannel);
+    spawnDanmaku("弾幕ON（チャット接続中）", [], { bypassLimit: true });
+  } else setStatus("弾幕をONにしました");
   showOverlayControls(true);
 });
 
-hudMoreBtn.addEventListener("click", (e) => {
-  e.stopPropagation();
-  openSettingsModal("main");
-});
+hudMoreBtn.addEventListener("click", (e) => { e.stopPropagation(); openSettingsModal("main"); });
 
 const reloadStreamBtn = document.getElementById("reload-stream-btn");
 if (reloadStreamBtn) {
   reloadStreamBtn.addEventListener("click", () => {
     closeSettingsModal();
-    if (currentChannel) {
-      loadChannel(currentChannel, { forceReload: true });
-    } else {
-      setStatus("再接続するチャンネルが選択されていません");
-    }
+    if (currentChannel) loadChannel(currentChannel, { forceReload: true });
+    else setStatus("再接続するチャンネルが選択されていません");
   });
 }
 
@@ -1806,24 +1641,15 @@ if (navDiagnosticsBtn) navDiagnosticsBtn.addEventListener("click", () => showSet
 if (runDiagnosticsBtn) runDiagnosticsBtn.addEventListener("click", runAdvancedPlaybackDiagnostics);
 if (copyDiagnosticsBtn) copyDiagnosticsBtn.addEventListener("click", copyAdvancedDiagnostics);
 
-saveSettingsBtn.addEventListener("click", () => {
-  saveSettings();
-  showSettingsView("main");
-});
+saveSettingsBtn.addEventListener("click", () => { saveSettings(); showSettingsView("main"); });
 
 testDanmakuBtn.addEventListener("click", () => {
   saveSettings();
-  if (!isLandscape) {
-    alert("全画面（右上の⛶）にすると弾幕が流れます！");
-    return;
-  }
+  if (!isLandscape) { alert("全画面（右上の⛶）にすると弾幕が流れます！"); return; }
   spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
 });
 
-Object.values(statInputs).forEach((el) => {
-  if (!el) return;
-  el.addEventListener("change", saveStatsSettings);
-});
+Object.values(statInputs).forEach((el) => { if (el) el.addEventListener("change", saveStatsSettings); });
 
 [optSpeed, optSize, optOpacity, optLines, optMaxChars].forEach((el) => {
   el.addEventListener("input", () => {
@@ -1835,23 +1661,15 @@ Object.values(statInputs).forEach((el) => {
   });
 });
 
-// ===== ナビ・ログイン・検索イベント =====
 navHomeBtn.addEventListener("click", () => switchPage("home"));
 navBrowseBtn.addEventListener("click", () => switchPage("browse"));
-
 homeTabFollowing.addEventListener("click", () => switchHomeSubtab("following"));
 homeTabLive.addEventListener("click", () => switchHomeSubtab("live"));
-
 browseTabCategories.addEventListener("click", () => switchBrowseSubtab("categories"));
 browseTabChannels.addEventListener("click", () => switchBrowseSubtab("channels"));
 
-browseSearchForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  performBrowseSearch(browseSearchInput.value);
-});
-browseSearchInput.addEventListener("input", () => {
-  browseSearchClear.hidden = !browseSearchInput.value;
-});
+browseSearchForm.addEventListener("submit", (e) => { e.preventDefault(); performBrowseSearch(browseSearchInput.value); });
+browseSearchInput.addEventListener("input", () => { browseSearchClear.hidden = !browseSearchInput.value; });
 browseSearchClear.addEventListener("click", () => {
   browseSearchInput.value = "";
   browseSearchClear.hidden = true;
@@ -1861,21 +1679,14 @@ browseSearchClear.addEventListener("click", () => {
 loginBtn.addEventListener("click", startTwitchLogin);
 loginPromptBtn.addEventListener("click", startTwitchLogin);
 logoutBtn.addEventListener("click", logoutTwitch);
-
 backToHomeBtn.addEventListener("click", backFromPlayer);
 favoriteToggleBtn.addEventListener("click", toggleFavoriteChannel);
 
-
 const appVersionBadge = document.getElementById("app-version-badge");
-if (appVersionBadge) {
-  appVersionBadge.textContent = APP_VERSION;
-}
+if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 
-// ===== 初期化 =====
 extractTokenFromHash();
-if (!accessToken) {
-  accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
-}
+if (!accessToken) accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
 syncAuthUI();
 syncSettingsUI();
 syncStatsUI();

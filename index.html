@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v6.9-dev-advanced-diagnostics</span>
+          <span id="app-version-badge" class="version-badge">v7.0.0</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -87,7 +87,7 @@
       </div>
     </section>
 
-    <!-- ========== プレイヤー画面（3枚目ベース） ========== -->
+    <!-- ========== プレイヤー画面 ========== -->
     <section id="view-player" class="player-view" hidden>
       <header class="player-topbar">
         <button id="back-to-home-btn" type="button" class="icon-btn" aria-label="戻る">‹</button>
@@ -104,7 +104,6 @@
         </div>
       </header>
 
-      <!-- 既存フォーム互換（非表示ではなく必要時に使える軽量バー） -->
       <form id="channel-form" class="channel-form-hidden" hidden>
         <input id="channel-input" type="text" value="batora324" autocomplete="off" autocapitalize="none" />
         <button type="submit">再生</button>
@@ -123,13 +122,16 @@
 
             <div id="danmaku-layer" class="danmaku-layer"></div>
 
-            <!-- 右端の縦積みコントロール群：一番上に全画面切替(⛶)、その下に三点リーダ(⋯)、弾幕(弾) -->
+            <!-- 右端の縦積みコントロール群 -->
             <div id="right-control-stack" class="right-control-stack">
               <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
                 ⛶
               </button>
 
               <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
+                <button id="hud-switch-btn" type="button" class="glass-btn addon-btn" aria-label="フォロー中チャンネル切替">
+                  ⇄
+                </button>
                 <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
                   ⋯
                 </button>
@@ -140,6 +142,15 @@
                   PiP
                 </button>
               </div>
+            </div>
+
+            <!-- 赤い斜線部：フォロー中ライブ配信クイック切替 -->
+            <div id="following-switcher-popover" class="following-switcher-popover glass-panel is-hidden" hidden>
+              <div class="switcher-header">
+                <span class="switcher-title">フォロー中ライブ</span>
+                <button id="switcher-refresh-btn" type="button" class="ghost-btn small-btn">更新</button>
+              </div>
+              <div id="following-switcher-list" class="switcher-list"></div>
             </div>
           </div>
         </section>
@@ -155,7 +166,7 @@
       <p id="status-msg" class="status-msg">待機中</p>
     </section>
 
-    <!-- ========== 下部タブバー（ホーム / 探す の2つのみ） ========== -->
+    <!-- ========== 下部タブバー ========== -->
     <nav id="bottom-nav" class="bottom-nav" aria-label="メインナビゲーション">
       <button id="nav-home-btn" type="button" class="bottom-nav-btn is-active">
         <span class="nav-icon" aria-hidden="true">⌂</span>
@@ -168,14 +179,14 @@
     </nav>
   </div>
 
-  <!-- ========== 疑似横画面オーバーレイ（既存維持） ========== -->
+  <!-- ========== 疑似横画面オーバーレイ ========== -->
   <div id="landscape-overlay" class="landscape-overlay" hidden>
     <div id="landscape-stage" class="landscape-stage">
       <div id="landscape-player-slot" class="landscape-player-slot"></div>
     </div>
   </div>
 
-  <!-- ========== 階層式設定モーダル（既存維持） ========== -->
+  <!-- ========== 階層式設定モーダル ========== -->
   <div id="settings-modal" class="settings-modal" hidden>
     <div class="settings-card glass-panel">
       <div class="settings-header">
@@ -213,7 +224,7 @@
         </button>
 
         <p class="setting-note">
-          ※動画内タップはTwitch公式UIの操作、左右の余白（黒帯）タップで独自スイッチ（⛶・⋯・弾）の表示／非表示を切り替え（3.2秒放置で自動収納）します。
+          ※動画内タップはTwitch公式UIの操作、左右の余白（黒帯）タップで独自スイッチ（⇄・⋯・弾・PiP・⛶）の表示／非表示を切り替え（3.2秒放置で自動収納）します。
         </p>
       </div>
 
