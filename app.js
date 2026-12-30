@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.7";
+const APP_VERSION = "v9.4.9";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -144,6 +144,10 @@ const optThirdParty = document.getElementById("opt-third-party");
 const optEmoteScale = document.getElementById("opt-emote-scale");
 const optMaxChars = document.getElementById("opt-max-chars");
 const optClearOnSwitch = document.getElementById("opt-clear-on-switch");
+const optLaneMode = document.getElementById("opt-lane-mode");
+const optFixedLanes = document.getElementById("opt-fixed-lanes");
+const optOverlapMode = document.getElementById("opt-overlap-mode");
+const valFixedLanes = document.getElementById("val-fixed-lanes");
 const optNg = document.getElementById("opt-ng");
 
 const valSpeed = document.getElementById("val-speed");
@@ -219,7 +223,7 @@ const defaultSettings = {
   speed: 7, density: 3, lineHeight: 1.25, size: 24, fontWeight: "700", fontFamily: "system",
   opacity: 85, textColor: "#ffffff", shadow: true, stroke: false, strokeWidth: 1.5,
   strokeColor: "#000000", thirdPartyEmotes: true, emoteScale: 1.15, maxChars: 0,
-  clearOnSwitch: true, ngWords: ""
+  clearOnSwitch: true, laneMode: "auto", fixedLanes: 25, overlapMode: "drop", ngWords: ""
 };
 
 const defaultStatsSettings = {
@@ -558,7 +562,11 @@ function saveSettings() {
     fontFamily: optFontFamily.value, opacity: Number(optOpacity.value), textColor: optTextColor.value,
     shadow: optShadow.checked, stroke: optStroke.checked, strokeWidth: Number(optStrokeWidth.value),
     strokeColor: optStrokeColor.value, thirdPartyEmotes: optThirdParty.checked, emoteScale: Number(optEmoteScale.value),
-    maxChars: Number(optMaxChars.value), clearOnSwitch: optClearOnSwitch.checked, ngWords: optNg.value.trim()
+    maxChars: Number(optMaxChars.value), clearOnSwitch: optClearOnSwitch.checked,
+    laneMode: optLaneMode ? optLaneMode.value : "auto",
+    fixedLanes: optFixedLanes ? Math.max(1, Math.min(25, Number(optFixedLanes.value) || 25)) : 25,
+    overlapMode: optOverlapMode ? optOverlapMode.value : "drop",
+    ngWords: optNg.value.trim()
   };
   safeStorageSet(STORAGE_KEY, JSON.stringify(settings)); recalcDanmakuMetrics(); syncSettingsUI();
   if (!settings.enabled) clearAllDanmaku(); updateStatsOverlay();
@@ -588,6 +596,10 @@ function syncSettingsUI() {
   valSpeed.textContent = settings.speed; valLineHeight.textContent = Number(settings.lineHeight ?? 1.25).toFixed(2);
   valSize.textContent = settings.size; valOpacity.textContent = settings.opacity; valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
   valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2); valMaxChars.textContent = settings.maxChars ?? 0;
+  if (optLaneMode) optLaneMode.value = settings.laneMode || "auto";
+  if (optFixedLanes) optFixedLanes.value = String(Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25)));
+  if (optOverlapMode) optOverlapMode.value = settings.overlapMode || "drop";
+  if (valFixedLanes) valFixedLanes.textContent = String(Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25)));
   summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF"; hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
   if (typeof syncCustomSelectLabels === "function") syncCustomSelectLabels();
 }
@@ -917,8 +929,9 @@ function buildDanmakuBody(text, emotes) {
 }
 
 // ===== 弾幕エンジン =====
-let danmakuLanes = [], danmakuLaneCount = 10, danmakuStageWidth = 700, danmakuStageHeight = 480;
-let activeDanmakuItems = new Set(), danmakuAnimRafId = null, danmakuLastFrameTs = 0, danmakuSeqCounter = 0;
+let danmakuLanes = [], danmakuLaneCount = 10, danmakuLanePitch = 30, danmakuStageWidth = 700, danmakuStageHeight = 480;
+let activeDanmakuItems = new Set(), danmakuQueue = [], danmakuQueueTimer = null, danmakuAnimRafId = null, danmakuLastFrameTs = 0, danmakuSeqCounter = 0;
+const DANMAKU_QUEUE_MAX = 80;
 
 function getDanmakuStageRect() {
   if (!danmakuLayer) return { width: 700, height: 480 };
@@ -930,14 +943,27 @@ function getDanmakuStageRect() {
 function recalcDanmakuMetrics() {
   if (!danmakuLayer) return;
   const { width, height } = getDanmakuStageRect(); danmakuStageWidth = width; danmakuStageHeight = height;
-  const fs = Math.max(12, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
-  danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / (fs * lh)));
-  while (danmakuLanes.length < danmakuLaneCount) danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0 });
+  const fs = Math.max(10, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  if (settings.laneMode === "fixed") {
+    const lanes = Math.max(1, Math.min(25, Number(settings.fixedLanes) || 25));
+    danmakuLaneCount = lanes;
+    danmakuLanePitch = height / lanes;
+  } else {
+    danmakuLanePitch = fs * lh;
+    danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / danmakuLanePitch));
+  }
+  while (danmakuLanes.length < danmakuLaneCount) danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0, lastItem: null });
   if (danmakuLanes.length > danmakuLaneCount) danmakuLanes = danmakuLanes.slice(0, danmakuLaneCount);
 }
-function pickDanmakuLane(w, spd, now) {
+function pickDanmakuLane(w, spd, now, allowOverwrite = false) {
   if (danmakuLanes.length !== danmakuLaneCount) recalcDanmakuMetrics();
-  for (let i = 0; i < danmakuLanes.length; i++) if (now >= danmakuLanes[i].freeAt) return i;
+  for (let i = 0; i < danmakuLanes.length; i++) {
+    const lane = danmakuLanes[i];
+    const prev = lane.lastItem;
+    const prevClear = !prev || !prev.el.isConnected || (prev.x + prev.width + 28 <= danmakuStageWidth);
+    if (now >= lane.freeAt && prevClear) return i;
+  }
+  if (!allowOverwrite) return -1;
   let best = danmakuLanes.length - 1, bestT = Infinity;
   for (let i = 0; i < danmakuLanes.length; i++) if (danmakuLanes[i].freeAt < bestT) { bestT = danmakuLanes[i].freeAt; best = i; }
   return best;
@@ -959,13 +985,21 @@ function ensureDanmakuLoop() {
         } else if (item.easing === "exitFast") {
           f = p < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((p - 0.6) / 0.4, 2);
         } else {
-          // 出現する瞬間(p=0付近)・消失する瞬間(p=1付近)だけ少し加速
           const enterBoost = p < 0.18 ? 0.45 * Math.pow(1 - p / 0.18, 2) : 0;
           const exitBoost = p > 0.82 ? 0.45 * Math.pow((p - 0.82) / 0.18, 2) : 0;
           f = 0.96 + enterBoost + exitBoost;
         }
       }
-      item.x -= item.speedPxPerSec * f * dt;
+      let nextVx = item.speedPxPerSec * f;
+      if (settings.overlapMode !== "overwrite" && item.laneIdx >= 0 && danmakuLanes[item.laneIdx]) {
+        const prev = danmakuLanes[item.laneIdx].lastItem;
+        if (prev && prev !== item && prev.el.isConnected && prev.x > item.x) {
+          const gap = prev.x - (item.x + item.width);
+          if (gap < 36) nextVx = Math.min(nextVx, prev.currentVx || prev.speedPxPerSec);
+        }
+      }
+      item.currentVx = nextVx;
+      item.x -= nextVx * dt;
       item.el.style.transform = `translate3d(${item.x.toFixed(1)}px, 0, 0)`;
       if (item.x <= -item.width - 24 || now - item.createdAt > item.maxLifeMs) { item.el.remove(); activeDanmakuItems.delete(item); }
     }
@@ -973,8 +1007,25 @@ function ensureDanmakuLoop() {
   };
   danmakuAnimRafId = requestAnimationFrame(step);
 }
+function flushDanmakuQueue() {
+  if (!danmakuQueue.length) return;
+  const remain = [];
+  for (const job of danmakuQueue) {
+    if (!emitDanmakuNow(job.text, job.emotes, job.opts, { fromQueue: true })) remain.push(job);
+  }
+  danmakuQueue = remain.slice(-DANMAKU_QUEUE_MAX);
+}
+function scheduleDanmakuQueueFlush() {
+  if (danmakuQueueTimer !== null) return;
+  danmakuQueueTimer = setInterval(() => {
+    flushDanmakuQueue();
+    if (!danmakuQueue.length) { clearInterval(danmakuQueueTimer); danmakuQueueTimer = null; }
+  }, 160);
+}
 function clearAllDanmaku() {
-  if (danmakuLayer) danmakuLayer.innerHTML = ""; activeDanmakuItems.clear(); danmakuLanes = []; recalcDanmakuMetrics();
+  if (danmakuLayer) danmakuLayer.innerHTML = ""; activeDanmakuItems.clear(); danmakuQueue = [];
+  if (danmakuQueueTimer !== null) { clearInterval(danmakuQueueTimer); danmakuQueueTimer = null; }
+  danmakuLanes = []; recalcDanmakuMetrics();
   if (danmakuAnimRafId !== null) { cancelAnimationFrame(danmakuAnimRafId); danmakuAnimRafId = null; }
 }
 function isOverMaxChars(t) { const l = Number(settings.maxChars) || 0; return l > 0 && Array.from(t).length > l; }
@@ -989,12 +1040,12 @@ function isBlockedByNG(t) {
   }
   return false;
 }
-function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}) {
-  if (!isLandscape || !settings.enabled || !text || !danmakuLayer) return;
-  if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return;
+function emitDanmakuNow(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}, { fromQueue = false } = {}) {
+  if (!isLandscape || !settings.enabled || !text || !danmakuLayer) return true;
+  if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return true;
   recalcDanmakuMetrics();
   const sw = danmakuStageWidth, dur0 = Math.max(2, Math.min(20, Number(settings.speed) || 7));
-  const fs = Math.max(12, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  const fs = Math.max(10, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
   const el = document.createElement("div"); el.className = "danmaku-item"; el.dataset.seq = String(++danmakuSeqCounter);
   if (settings.shadow) el.classList.add("has-shadow"); if (settings.stroke) el.classList.add("has-stroke");
   el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`); el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
@@ -1007,11 +1058,28 @@ function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimi
   danmakuLayer.appendChild(el);
   const mw = Math.max(40, el.offsetWidth || 120);
   const dur = dur0 * (1 + (settings.timingMode === "fixed" ? 0 : Math.min(0.45, mw / Math.max(300, sw * 2.2))));
-  const spd = (sw + mw) / dur, now = performance.now(), idx = pickDanmakuLane(mw, spd, now);
-  danmakuLanes[idx] = { freeAt: now + ((mw + Math.max(36, fs * 1.4)) / Math.max(40, spd)) * 1000, lastSpeed: spd, lastWidth: mw };
-  el.style.top = `${Math.round(idx * fs * lh)}px`; el.style.visibility = "visible";
-  activeDanmakuItems.add({ el, x: sw, width: mw, speedPxPerSec: spd, easing: settings.easing || "linear", createdAt: now, maxLifeMs: Math.ceil((dur + 4) * 1000) });
+  const spd = (sw + mw) / dur, now = performance.now();
+  const mode = settings.overlapMode || "drop";
+  let idx = pickDanmakuLane(mw, spd, now, mode === "overwrite" || bypassLimit);
+  if (idx < 0) {
+    el.remove();
+    if (mode === "queue" && !fromQueue) {
+      if (danmakuQueue.length >= DANMAKU_QUEUE_MAX) danmakuQueue.shift();
+      danmakuQueue.push({ text, emotes, opts: { username, color, bypassLimit } });
+      scheduleDanmakuQueueFlush();
+    }
+    return false;
+  }
+  const item = { el, x: sw, width: mw, speedPxPerSec: spd, currentVx: spd, laneIdx: idx, easing: settings.easing || "linear", createdAt: now, maxLifeMs: Math.ceil((dur + 4) * 1000) };
+  danmakuLanes[idx] = { freeAt: now + ((mw + Math.max(44, fs * 1.6)) / Math.max(40, spd)) * 1000, lastSpeed: spd, lastWidth: mw, lastItem: item };
+  const topPx = settings.laneMode === "fixed" ? Math.round(idx * danmakuLanePitch) : Math.round(idx * fs * lh);
+  el.style.top = `${topPx}px`; el.style.visibility = "visible";
+  activeDanmakuItems.add(item);
   ensureDanmakuLoop();
+  return true;
+}
+function spawnDanmaku(text, emotes = [], opts = {}) {
+  emitDanmakuNow(text, emotes, opts, { fromQueue: false });
 }
 
 // ===== 匿名IRC接続 =====
@@ -1180,7 +1248,7 @@ Object.values(statInputs).forEach((el) => {
   if (!el) return; el.addEventListener("change", saveStatsSettings);
   if (el.type === "range") el.addEventListener("input", () => { valStatFontSize.textContent = statInputs.fontSize.value; valStatBgOpacity.textContent = statInputs.bgOpacity.value; valStatTextOpacity.textContent = statInputs.textOpacity.value; saveStatsSettings(); });
 });
-[[optSpeed,valSpeed,(v)=>v],[optLineHeight,valLineHeight,(v)=>Number(v).toFixed(2)],[optSize,valSize,(v)=>v],[optOpacity,valOpacity,(v)=>v],[optStrokeWidth,valStrokeWidth,(v)=>Number(v).toFixed(1)],[optEmoteScale,valEmoteScale,(v)=>Number(v).toFixed(2)],[optMaxChars,valMaxChars,(v)=>v]].forEach(([el,lb,fn])=>{ if(el&&lb) el.addEventListener("input",()=>{ lb.textContent=fn(el.value); }); });
+[[optSpeed,valSpeed,(v)=>v],[optLineHeight,valLineHeight,(v)=>Number(v).toFixed(2)],[optSize,valSize,(v)=>v],[optFixedLanes,valFixedLanes,(v)=>v],[optOpacity,valOpacity,(v)=>v],[optStrokeWidth,valStrokeWidth,(v)=>Number(v).toFixed(1)],[optEmoteScale,valEmoteScale,(v)=>Number(v).toFixed(2)],[optMaxChars,valMaxChars,(v)=>v]].forEach(([el,lb,fn])=>{ if(el&&lb) el.addEventListener("input",()=>{ lb.textContent=fn(el.value); }); });
 
 navHomeBtn.addEventListener("click", () => switchPage("home"));
 navBrowseBtn.addEventListener("click", () => switchPage("browse"));

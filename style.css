@@ -1029,7 +1029,7 @@ button {
   position: fixed;
   inset: 0;
   width: 100vw;
-  height: 100dvh;
+  height: 100vh;
   z-index: 1000;
   background: #000;
   overflow: hidden;
@@ -1043,20 +1043,21 @@ button {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 100dvh;
+  width: 100vh;
   height: 100vw;
   transform: translate(-50%, -50%) rotate(90deg);
   display: flex;
   align-items: center;
   justify-content: center;
   background: #000;
+  padding: 0;
 }
 
 .landscape-overlay.is-os-landscape .landscape-stage {
   width: 100vw;
   height: 100dvh;
   transform: translate(-50%, -50%) rotate(0deg);
-  padding: 0 env(safe-area-inset-left) 0 env(safe-area-inset-right);
+  padding: 0;
 }
 
 .landscape-player-slot {

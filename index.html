@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.4.7</span>
+          <span id="app-version-badge" class="version-badge">v9.4.9</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -413,7 +413,26 @@
           <div class="stats-group-label">文字・見た目</div>
           <div class="setting-row">
             <label for="opt-size">文字サイズ: <span id="val-size">24</span>px</label>
-            <input id="opt-size" type="range" min="14" max="42" step="1" value="24" />
+            <input id="opt-size" type="range" min="10" max="42" step="1" value="24" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="opt-lane-mode">段数（行数）モード</label>
+            <select id="opt-lane-mode" class="setting-select">
+              <option value="auto" selected>自動（高さ・文字サイズ連動）</option>
+              <option value="fixed">固定行数（最大25行目安）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <label for="opt-fixed-lanes">固定行数（最大25行）: <span id="val-fixed-lanes">25</span>行</label>
+            <input id="opt-fixed-lanes" type="range" min="6" max="25" step="1" value="25" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="opt-overlap-mode">重なり防止</label>
+            <select id="opt-overlap-mode" class="setting-select">
+              <option value="drop" selected>空きなしは間引く（スッキリ優先）</option>
+              <option value="queue">待機キュー＋追いつき防止</option>
+              <option value="overwrite">強制上書き（従来の挙動）</option>
+            </select>
           </div>
           <div class="setting-row-inline">
             <label for="opt-font-weight">文字の太さ</label>
