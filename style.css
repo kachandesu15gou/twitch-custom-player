@@ -1050,7 +1050,8 @@ button {
   align-items: center;
   justify-content: center;
   background: #000;
-  padding: 0 env(safe-area-inset-bottom) 0 env(safe-area-inset-top);
+  padding: 0;
+  margin: 0;
   box-sizing: border-box;
 }
 
@@ -1069,7 +1070,7 @@ button {
   aspect-ratio: 16 / 9;
   background: #000;
   overflow: hidden;
-  margin: 0 auto;
+  margin: 0;
 }
 
 .danmaku-layer { position: absolute; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
