@@ -5,7 +5,9 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 // Twitch Developer Console で発行した Client ID をここに貼り付けます
-const TWITCH_CLIENT_ID = "YOUR_TWITCH_CLIENT_ID";
+const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
+const APP_VERSION = "v6.1-dev";
+
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
 
@@ -1520,6 +1522,12 @@ logoutBtn.addEventListener("click", logoutTwitch);
 
 backToHomeBtn.addEventListener("click", backFromPlayer);
 favoriteToggleBtn.addEventListener("click", toggleFavoriteChannel);
+
+
+const appVersionBadge = document.getElementById("app-version-badge");
+if (appVersionBadge) {
+  appVersionBadge.textContent = APP_VERSION;
+}
 
 // ===== 初期化 =====
 extractTokenFromHash();

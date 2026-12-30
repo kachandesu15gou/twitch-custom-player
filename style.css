@@ -94,6 +94,27 @@ button {
   background: var(--bg);
 }
 
+
+.brand-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.version-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(191, 148, 255, 0.16);
+  border: 1px solid rgba(191, 148, 255, 0.36);
+  color: var(--accent-light);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
 .brand-logo {
   font-size: 1.5rem;
   font-weight: 900;
