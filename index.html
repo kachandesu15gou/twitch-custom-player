@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.6</div>
+      <div class="brand">TCP v5.8</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -38,19 +38,20 @@
 
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 右上（縦画面では左上/右上、横画面では「ライブ配信」の下） -->
-          <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
-            ⛶
-          </button>
+          <!-- 右端の縦積みコントロール群：一番上に全画面切替(⛶)、その下に三点リーダ(⋯)、弾幕(弾) -->
+          <div id="right-control-stack" class="right-control-stack">
+            <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
+              ⛶
+            </button>
 
-          <!-- 横画面モード時のみ表示する「弾」「⋯」：Twitch公式⚙/⛶/ロゴと被らない左隣 -->
-          <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
-            <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
-              弾
-            </button>
-            <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
-              ⋯
-            </button>
+            <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
+              <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
+                ⋯
+              </button>
+              <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
+                弾
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -99,7 +100,7 @@
         </button>
 
         <p class="setting-note">
-          ※横画面中は画面の余白タップでボタンの表示／非表示を切り替え（3.2秒放置でも自動収納）できます。
+          ※動画内タップはTwitch公式UIの操作、左右の余白（黒帯）タップで独自スイッチ（⛶・⋯・弾）の表示／非表示を切り替え（3.2秒放置で自動収納）します。
         </p>
       </div>
 
