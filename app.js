@@ -6,7 +6,7 @@ const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 // Twitch Developer Console で発行した Client ID をここに貼り付けます
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v6.2-dev";
+const APP_VERSION = "v6.6-dev";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -75,6 +75,7 @@ const landscapeSlot = document.getElementById("landscape-player-slot");
 const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
 const nativeAddonBar = document.getElementById("native-addon-bar");
 const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
+const hudPipBtn = document.getElementById("hud-pip-btn");
 const hudMoreBtn = document.getElementById("hud-more-btn");
 
 const openSettingsBtn = document.getElementById("open-settings-btn");
@@ -601,6 +602,8 @@ function openPlayerScreen(channelRaw, meta = {}) {
   if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
 
   const ch = normalizeChannel(channelRaw);
+  if (!ch) return;
+
   playerChannelName.textContent = meta.displayName || ch || "チャンネル未選択";
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch || "T").slice(0, 1).toUpperCase();
@@ -863,6 +866,7 @@ function buildDirectChatFallback(channel) {
 
 function createTwitchPlayerInstance(channel) {
   playerReady = false;
+  activePlayerChannel = channel;
   playerBox.innerHTML = "";
 
   twitchPlayer = new window.Twitch.Player("twitch-player", {
@@ -876,20 +880,19 @@ function createTwitchPlayerInstance(channel) {
 
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
+    const targetCh = pendingChannel || currentChannel || channel;
+    pendingChannel = "";
     try {
+      if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") {
+        activePlayerChannel = targetCh;
+        twitchPlayer.setChannel(targetCh);
+      }
       twitchPlayer.play();
     } catch {}
-    if (pendingChannel && pendingChannel !== channel) {
-      const next = pendingChannel;
-      pendingChannel = "";
-      try {
-        twitchPlayer.setChannel(next);
-      } catch {}
-    }
     refreshQualitySummary();
     updateStatsOverlay();
     syncAddonVisibility();
-    setStatus(`「${currentChannel}」再生準備OK`);
+    setStatus(`「${currentChannel || targetCh}」再生準備OK`);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
@@ -901,12 +904,29 @@ function createTwitchPlayerInstance(channel) {
   });
 }
 
-async function loadChannel(rawChannel) {
+let channelLoadSeq = 0;
+let activeChatChannel = "";
+let activePlayerChannel = "";
+
+function syncChatFrameForChannel(channel, force = false) {
+  if (!channel) return;
+  const nextSrc = buildDirectChatFallback(channel);
+  if (!force && activeChatChannel === channel && chatFrame.getAttribute("src") === nextSrc) {
+    return;
+  }
+  activeChatChannel = channel;
+  chatFrame.src = nextSrc;
+}
+
+async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) {
     setStatus("チャンネル名を入力してください。");
     return;
   }
+
+  const seq = ++channelLoadSeq;
+  const isSameChannel = (channel === currentChannel) && !forceReload;
 
   if (channel !== currentChannel) {
     currentRoomId = "";
@@ -914,6 +934,7 @@ async function loadChannel(rawChannel) {
     thirdPartyEmotes = new Map();
     lastValidFps = null;
     lastValidLatency = null;
+    pendingChannel = "";
   }
 
   currentChannel = channel;
@@ -923,10 +944,23 @@ async function loadChannel(rawChannel) {
   playerPlaceholder.classList.add("is-hidden");
   chatPlaceholder.classList.add("is-hidden");
 
-  chatFrame.src = buildDirectChatFallback(channel);
+  // 同一チャンネルで既にプレイヤー＆チャットが初期化済みの場合は再読み込みせず維持する
+  if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
+    syncAddonVisibility();
+    if (isLandscape && settings.enabled && !ircConnected) {
+      connectIRC(channel, { showStatus: false });
+    }
+    updateStatsOverlay();
+    setStatus(`「${channel}」再生中`);
+    return;
+  }
+
+  syncChatFrameForChannel(channel, forceReload);
   setStatus(`「${channel}」を読み込み中...`);
 
   const sdkOk = await waitForTwitchSdk(6000);
+  if (seq !== channelLoadSeq) return;
+
   if (!sdkOk) {
     setStatus("Twitch SDKの読み込みに失敗（通信/拡張機能を確認して再試行）");
     return;
@@ -934,22 +968,29 @@ async function loadChannel(rawChannel) {
 
   if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
     try {
+      activePlayerChannel = channel;
+      pendingChannel = "";
       twitchPlayer.setChannel(channel);
       twitchPlayer.play();
-      setStatus(`「${channel}」へ切り替えました。`);
+      if (seq === channelLoadSeq) {
+        setStatus(`「${channel}」へ切り替えました。`);
+      }
     } catch {
+      activePlayerChannel = channel;
       createTwitchPlayerInstance(channel);
     }
   } else if (twitchPlayer && !playerReady) {
     pendingChannel = channel;
+    activePlayerChannel = channel;
     setStatus(`「${channel}」初期化待ち（完了後に自動切替）`);
   } else {
+    activePlayerChannel = channel;
     createTwitchPlayerInstance(channel);
   }
 
   syncAddonVisibility();
 
-  if (isLandscape && settings.enabled) {
+  if (seq === channelLoadSeq && isLandscape && settings.enabled) {
     connectIRC(channel);
   }
 }
@@ -1355,7 +1396,7 @@ function syncOrientationMode() {
 }
 
 function enterLandscape() {
-  const channel = normalizeChannel(input.value) || currentChannel;
+  const channel = normalizeChannel(currentChannel || input.value);
   isLandscape = true;
   landscapeSlot.appendChild(playerContainer);
   landscapeOverlay.hidden = false;
@@ -1365,8 +1406,11 @@ function enterLandscape() {
   showOverlayControls(true);
 
   if (channel) {
-    currentChannel = channel;
-    if (settings.enabled) connectIRC(channel);
+    if (channel !== currentChannel) {
+      loadChannel(channel);
+    } else if (settings.enabled && !ircConnected) {
+      connectIRC(channel, { showStatus: false });
+    }
   } else {
     setStatus("全画面中（チャンネル未指定：弾幕テストは可能）");
   }
@@ -1388,6 +1432,74 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
+
+function findBestVideoForPip() {
+  const candidates = [];
+  if (playerBox) {
+    candidates.push(...playerBox.querySelectorAll("video"));
+  }
+  const iframes = playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [];
+  for (const frame of iframes) {
+    try {
+      if (frame.contentDocument) {
+        candidates.push(...frame.contentDocument.querySelectorAll("video"));
+      }
+    } catch {}
+  }
+  return candidates.find((v) => typeof v.requestPictureInPicture === "function") || null;
+}
+
+function syncPipButtonState() {
+  if (!hudPipBtn) return;
+  const active = Boolean(document.pictureInPictureElement);
+  hudPipBtn.classList.toggle("is-pip-active", active);
+}
+
+async function togglePictureInPicture() {
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+      syncPipButtonState();
+      setStatus("ピクチャインピクチャを終了しました");
+      return;
+    }
+
+    const videoEl = findBestVideoForPip();
+    if (videoEl && !videoEl.disablePictureInPicture) {
+      await videoEl.requestPictureInPicture();
+      syncPipButtonState();
+      setStatus("ピクチャインピクチャを開始しました");
+      return;
+    }
+
+    setStatus("この配信・ブラウザでは直接PiPを起動できません（横画面全画面または動画のPiPボタンをお試しください）");
+    alert("現在のプレイヤー埋め込み（クロスオリジンiframe／iOS Safariの制限）では独自ボタンから直接PiPを開けない場合があります。");
+  } catch {
+    setStatus("ピクチャインピクチャを起動できませんでした");
+  } finally {
+    syncPipButtonState();
+  }
+}
+
+document.addEventListener("enterpictureinpicture", syncPipButtonState);
+document.addEventListener("leavepictureinpicture", syncPipButtonState);
+
+
+function dismissPairingPrompts() {
+  const nodes = document.querySelectorAll('[class*="pairing"], [id*="pairing"]');
+  nodes.forEach((el) => {
+    if (el && el.style) {
+      el.style.display = "none";
+      el.setAttribute("hidden", "");
+    }
+  });
+}
+
+["scroll", "touchmove", "resize", "orientationchange"].forEach((ev) => {
+  window.addEventListener(ev, dismissPairingPrompts, { passive: true });
+});
+document.addEventListener("DOMContentLoaded", dismissPairingPrompts);
+
 function isEditableTarget(target) {
   return Boolean(target && target.closest("input, textarea"));
 }
@@ -1405,11 +1517,31 @@ document.addEventListener("selectstart", (e) => {
 });
 
 document.addEventListener("touchstart", (e) => {
+  if (isLandscape && e.touches.length > 1) {
+    e.preventDefault();
+    return;
+  }
   if (e.touches.length > 1) return;
   if (!isEditableTarget(e.target)) {
     window.getSelection?.()?.removeAllRanges?.();
   }
-}, { passive: true });
+}, { passive: false });
+
+document.addEventListener("touchmove", (e) => {
+  if (!isLandscape) return;
+  if (e.target && e.target.closest("#settings-modal .settings-view")) return;
+  if (e.touches.length > 1 || !e.target.closest("#player-container")) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+["gesturestart", "gesturechange", "gestureend"].forEach((evtName) => {
+  document.addEventListener(evtName, (e) => {
+    if (isLandscape) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+});
 
 landscapeOverlay.addEventListener("click", (e) => {
   if (!isLandscape) return;
@@ -1430,6 +1562,15 @@ hudFullscreenBtn.addEventListener("click", (e) => {
     enterLandscape();
   }
 });
+
+if (hudPipBtn) {
+  hudPipBtn.classList.add("is-pip-btn");
+  hudPipBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    togglePictureInPicture();
+    showOverlayControls(true);
+  });
+}
 
 hudDanmakuBtn.addEventListener("click", (e) => {
   e.stopPropagation();

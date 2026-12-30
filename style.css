@@ -555,6 +555,16 @@ button {
   touch-action: manipulation;
 }
 
+
+.player-container,
+.landscape-player-slot,
+.twitch-player,
+#twitch-player,
+#twitch-player iframe {
+  background-color: #000000 !important;
+  filter: none !important;
+}
+
 .player-box,
 .player-box iframe {
   width: 100% !important;
@@ -590,6 +600,17 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+
+.pairing-banner,
+.pairing-notice,
+[class*="pairing"],
+[id*="pairing"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .stats-overlay[hidden] {
@@ -678,6 +699,18 @@ button {
   font-weight: 700;
 }
 
+
+.addon-btn.is-pip-active {
+  background: rgba(191, 148, 255, 0.52);
+  border-color: rgba(255, 255, 255, 0.72);
+}
+
+.addon-btn.is-pip-btn {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
 .addon-btn.is-active {
   background: rgba(145, 71, 255, 0.62);
   border-color: rgba(255, 255, 255, 0.65);
@@ -730,12 +763,29 @@ button {
 .landscape-overlay {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100dvh;
   z-index: 9000;
   background: #000;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-overflow-scrolling: auto;
   -webkit-user-select: none !important;
   user-select: none !important;
   -webkit-touch-callout: none !important;
-  touch-action: manipulation;
+  touch-action: none;
+}
+
+.landscape-overlay *,
+.landscape-stage,
+.landscape-player-slot,
+.player-container.is-landscape,
+.player-container.is-landscape * {
+  overscroll-behavior: none;
+}
+
+.player-container.is-landscape {
+  touch-action: none;
 }
 
 .landscape-overlay[hidden] {
