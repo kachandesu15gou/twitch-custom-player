@@ -1050,7 +1050,8 @@ button {
   align-items: center;
   justify-content: center;
   background: #000;
-  padding: 0;
+  /* translateX(-24px) と同じ視覚位置になるよう padding-right で補正（transform移動をやめて当たり判定ズレを防止） */
+  padding: 0 48px 0 0;
   margin: 0;
   box-sizing: border-box;
 }
@@ -1071,12 +1072,6 @@ button {
   background: #000;
   overflow: hidden;
   margin: 0;
-  /* 疑似横画面で左の黒帯（ノッチ側）が広く右が狭くなるのを補正して均等寄りにする */
-  transform: translateX(-24px);
-}
-
-.landscape-overlay.is-os-landscape .landscape-player-slot {
-  transform: none;
 }
 
 .danmaku-layer { position: absolute; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
