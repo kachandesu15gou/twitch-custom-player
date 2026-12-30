@@ -6,7 +6,7 @@ const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 // Twitch Developer Console で発行した Client ID をここに貼り付けます
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v6.1-dev";
+const APP_VERSION = "v6.2-dev";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -236,7 +236,8 @@ let statsSettings = loadStatsSettings();
 favoriteChannels = loadFavorites();
 
 function isConfiguredClientId() {
-  return Boolean(TWITCH_CLIENT_ID && TWITCH_CLIENT_ID !== "YOUR_TWITCH_CLIENT_ID");
+  const val = String(TWITCH_CLIENT_ID || "").trim();
+  return Boolean(val && val !== "YOUR_TWITCH_CLIENT_ID" && /^[a-z0-9]{15,64}$/i.test(val));
 }
 
 function formatViewerCount(num) {
@@ -989,7 +990,7 @@ function renderQualityList() {
   }
 
   if (!Array.isArray(qualities) || qualities.length === 0) {
-    qualities = [{ group: "auto", name: "自動" }];
+    qualities = [{ group: "auto", name: "自動（配信・SDK取得待ち）" }];
   }
 
   for (const item of qualities) {
