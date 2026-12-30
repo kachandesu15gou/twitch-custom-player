@@ -1,14 +1,21 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v2";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v3";
+const STORAGE_KEY = "tcp_danmaku_settings_v3";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v4";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v7.0.0";
+const APP_VERSION = "v8.0.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
+
+const FONT_STACKS = {
+  system: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif',
+  rounded: '"Hiragino Maru Gothic ProN", "Rounded Mplus 1c", "Yu Gothic UI", sans-serif',
+  serif: '"Hiragino Mincho ProN", "Yu Mincho", Georgia, serif',
+  mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+};
 
 // ===== 画面ナビゲーション =====
 const viewHome = document.getElementById("view-home");
@@ -111,25 +118,52 @@ const summaryDanmaku = document.getElementById("summary-danmaku");
 
 const saveSettingsBtn = document.getElementById("save-settings-btn");
 const testDanmakuBtn = document.getElementById("test-danmaku-btn");
+const clearDanmakuBtn = document.getElementById("clear-danmaku-btn");
 
+// 弾幕設定入力
 const optEnabled = document.getElementById("opt-enabled");
+const optShowUsername = document.getElementById("opt-show-username");
+const optTimingMode = document.getElementById("opt-timing-mode");
+const optEasing = document.getElementById("opt-easing");
 const optSpeed = document.getElementById("opt-speed");
+const optDensity = document.getElementById("opt-density");
+const optLineHeight = document.getElementById("opt-line-height");
 const optSize = document.getElementById("opt-size");
+const optFontWeight = document.getElementById("opt-font-weight");
+const optFontFamily = document.getElementById("opt-font-family");
 const optOpacity = document.getElementById("opt-opacity");
-const optLines = document.getElementById("opt-lines");
-const optMaxChars = document.getElementById("opt-max-chars");
+const optTextColor = document.getElementById("opt-text-color");
+const optShadow = document.getElementById("opt-shadow");
+const optStroke = document.getElementById("opt-stroke");
+const optStrokeWidth = document.getElementById("opt-stroke-width");
+const optStrokeColor = document.getElementById("opt-stroke-color");
 const optThirdParty = document.getElementById("opt-third-party");
+const optEmoteScale = document.getElementById("opt-emote-scale");
+const optMaxChars = document.getElementById("opt-max-chars");
+const optClearOnSwitch = document.getElementById("opt-clear-on-switch");
 const optNg = document.getElementById("opt-ng");
 
 const valSpeed = document.getElementById("val-speed");
+const valLineHeight = document.getElementById("val-line-height");
 const valSize = document.getElementById("val-size");
 const valOpacity = document.getElementById("val-opacity");
-const valLines = document.getElementById("val-lines");
+const valStrokeWidth = document.getElementById("val-stroke-width");
+const valEmoteScale = document.getElementById("val-emote-scale");
 const valMaxChars = document.getElementById("val-max-chars");
 
+// 情報オーバーレイ設定入力
 const statInputs = {
   enabled: document.getElementById("stat-enabled"),
   hideNa: document.getElementById("stat-hide-na"),
+  align: document.getElementById("stat-align"),
+  vpos: document.getElementById("stat-vpos"),
+  fontSize: document.getElementById("stat-font-size"),
+  bgOpacity: document.getElementById("stat-bg-opacity"),
+  textOpacity: document.getElementById("stat-text-opacity"),
+  fontFamily: document.getElementById("stat-font-family"),
+  border: document.getElementById("stat-border"),
+  blur: document.getElementById("stat-blur"),
+  wrap: document.getElementById("stat-wrap"),
   quality: document.getElementById("stat-quality"),
   fps: document.getElementById("stat-fps"),
   latency: document.getElementById("stat-latency"),
@@ -143,6 +177,10 @@ const statInputs = {
   clock: document.getElementById("stat-clock")
 };
 
+const valStatFontSize = document.getElementById("val-stat-font-size");
+const valStatBgOpacity = document.getElementById("val-stat-bg-opacity");
+const valStatTextOpacity = document.getElementById("val-stat-text-opacity");
+
 let twitchPlayer = null;
 let playerReady = false;
 let pendingChannel = "";
@@ -153,7 +191,6 @@ let controlsVisible = true;
 let addonAutoHideTimer = null;
 let ircSocket = null;
 let ircConnected = false;
-let laneIndex = 0;
 let statsIntervalId = null;
 let lastPageBeforePlayer = "home";
 
@@ -168,20 +205,49 @@ let favoriteChannels = [];
 let followingLiveCache = [];
 let switcherOpen = false;
 
+// 弾幕スタック（段）管理
+let stackCounts = [];
+let maxStack = 10;
+let danmakuContainerWidth = 700;
+let activeDanmakuTrackers = new Set();
+let danmakuRafId = null;
+
 const defaultSettings = {
   enabled: true,
+  showUsername: false,
+  timingMode: "length", // "length" | "fixed"
+  easing: "linear", // "linear" | "curve"
   speed: 7,
+  density: 3, // 0..3
+  lineHeight: 1.25,
   size: 24,
-  opacity: 60,
-  lines: 10,
-  maxChars: 0,
+  fontWeight: "700",
+  fontFamily: "system",
+  opacity: 85,
+  textColor: "#ffffff",
+  shadow: true,
+  stroke: false,
+  strokeWidth: 1.5,
+  strokeColor: "#000000",
   thirdPartyEmotes: true,
+  emoteScale: 1.15,
+  maxChars: 0,
+  clearOnSwitch: true,
   ngWords: ""
 };
 
 const defaultStatsSettings = {
   enabled: false,
   hideNa: true,
+  align: "center",
+  vpos: "top",
+  fontSize: 12,
+  bgOpacity: 62,
+  textOpacity: 100,
+  fontFamily: "system",
+  border: true,
+  blur: true,
+  wrap: false,
   channel: true,
   quality: true,
   danmaku: false,
@@ -300,15 +366,10 @@ async function twitchApiFetch(path) {
         "Authorization": `Bearer ${accessToken}`
       }
     });
-    if (res.status === 401) {
-      logoutTwitch();
-      return null;
-    }
+    if (res.status === 401) { logoutTwitch(); return null; }
     if (!res.ok) return null;
     return await res.json();
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
 
 function createStreamCard(stream) {
@@ -510,10 +571,7 @@ async function loadStreamsByGame(gameId) {
 async function performBrowseSearch(rawQuery) {
   const q = String(rawQuery || "").trim();
   browseSearchClear.hidden = !q;
-  if (!q) {
-    browseSearchResultsWrap.hidden = true;
-    return;
-  }
+  if (!q) { browseSearchResultsWrap.hidden = true; return; }
 
   browseSearchResultsWrap.hidden = false;
   browseSearchList.innerHTML = "";
@@ -534,7 +592,7 @@ async function performBrowseSearch(rawQuery) {
   }
   browseSearchEmpty.hidden = true;
   list.forEach((ch) => {
-    const card = createStreamCard({
+    browseSearchList.appendChild(createStreamCard({
       user_login: ch.broadcaster_login,
       user_name: ch.display_name,
       title: ch.title,
@@ -542,8 +600,7 @@ async function performBrowseSearch(rawQuery) {
       thumbnail_url: ch.thumbnail_url,
       viewer_count: ch.is_live ? 1 : 0,
       tags: ch.tags
-    });
-    browseSearchList.appendChild(card);
+    }));
   });
 }
 
@@ -556,9 +613,7 @@ function switchPage(page) {
   navHomeBtn.classList.toggle("is-active", page === "home");
   navBrowseBtn.classList.toggle("is-active", page === "browse");
 
-  if (page === "browse" && categoriesGrid.children.length === 0) {
-    renderBrowseData();
-  }
+  if (page === "browse" && categoriesGrid.children.length === 0) renderBrowseData();
 }
 
 function switchHomeSubtab(tab) {
@@ -592,9 +647,7 @@ function toggleFavoriteChannel() {
   }
   safeStorageSet(FAV_STORAGE_KEY, JSON.stringify(favoriteChannels));
   syncFavoriteButton();
-  if (!accessToken || !isConfiguredClientId()) {
-    renderHomeData();
-  }
+  if (!accessToken || !isConfiguredClientId()) renderHomeData();
 }
 
 function openPlayerScreen(channelRaw, meta = {}) {
@@ -612,9 +665,7 @@ function openPlayerScreen(channelRaw, meta = {}) {
   loadChannel(ch);
   syncFavoriteButton();
 
-  if (meta.autoLandscape && !isLandscape) {
-    enterLandscape();
-  }
+  if (meta.autoLandscape && !isLandscape) enterLandscape();
 }
 
 function backFromPlayer() {
@@ -622,59 +673,145 @@ function backFromPlayer() {
   switchPage(lastPageBeforePlayer || "home");
 }
 
-// ===== 設定・オーバーレイ =====
+// ===== 設定保存・UI反映 =====
 function saveSettings() {
   settings = {
     enabled: optEnabled.checked,
+    showUsername: optShowUsername.checked,
+    timingMode: optTimingMode.value,
+    easing: optEasing.value,
     speed: Number(optSpeed.value),
+    density: Number(optDensity.value),
+    lineHeight: Number(optLineHeight.value),
     size: Number(optSize.value),
+    fontWeight: optFontWeight.value,
+    fontFamily: optFontFamily.value,
     opacity: Number(optOpacity.value),
-    lines: Number(optLines.value),
-    maxChars: Number(optMaxChars.value),
+    textColor: optTextColor.value,
+    shadow: optShadow.checked,
+    stroke: optStroke.checked,
+    strokeWidth: Number(optStrokeWidth.value),
+    strokeColor: optStrokeColor.value,
     thirdPartyEmotes: optThirdParty.checked,
+    emoteScale: Number(optEmoteScale.value),
+    maxChars: Number(optMaxChars.value),
+    clearOnSwitch: optClearOnSwitch.checked,
     ngWords: optNg.value.trim()
   };
   safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
+  recalcDanmakuMetrics();
   syncSettingsUI();
-  if (!settings.enabled) danmakuLayer.innerHTML = "";
+  if (!settings.enabled) clearAllDanmaku();
   updateStatsOverlay();
 }
 
 function saveStatsSettings() {
-  for (const key of Object.keys(statInputs)) {
-    if (statInputs[key]) statsSettings[key] = statInputs[key].checked;
-  }
+  statsSettings = {
+    enabled: statInputs.enabled.checked,
+    hideNa: statInputs.hideNa.checked,
+    align: statInputs.align.value,
+    vpos: statInputs.vpos.value,
+    fontSize: Number(statInputs.fontSize.value),
+    bgOpacity: Number(statInputs.bgOpacity.value),
+    textOpacity: Number(statInputs.textOpacity.value),
+    fontFamily: statInputs.fontFamily.value,
+    border: statInputs.border.checked,
+    blur: statInputs.blur.checked,
+    wrap: statInputs.wrap.checked,
+    channel: statInputs.channel.checked,
+    quality: statInputs.quality.checked,
+    danmaku: statInputs.danmaku.checked,
+    irc: statInputs.irc.checked,
+    clock: statInputs.clock.checked,
+    fps: statInputs.fps.checked,
+    latency: statInputs.latency.checked,
+    buffer: statInputs.buffer.checked,
+    skipped: statInputs.skipped.checked,
+    bitrate: statInputs.bitrate.checked,
+    resolution: statInputs.resolution.checked
+  };
   safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings));
   syncStatsUI();
+  applyStatsStyle();
   updateStatsOverlay();
 }
 
 function syncSettingsUI() {
   optEnabled.checked = settings.enabled;
+  optShowUsername.checked = Boolean(settings.showUsername);
+  optTimingMode.value = settings.timingMode || "length";
+  optEasing.value = settings.easing || "linear";
   optSpeed.value = settings.speed;
+  optDensity.value = String(settings.density ?? 3);
+  optLineHeight.value = settings.lineHeight ?? 1.25;
   optSize.value = settings.size;
+  optFontWeight.value = String(settings.fontWeight || "700");
+  optFontFamily.value = settings.fontFamily || "system";
   optOpacity.value = settings.opacity;
-  optLines.value = settings.lines;
-  optMaxChars.value = settings.maxChars;
-  optThirdParty.checked = settings.thirdPartyEmotes;
-  optNg.value = settings.ngWords;
+  optTextColor.value = settings.textColor || "#ffffff";
+  optShadow.checked = Boolean(settings.shadow);
+  optStroke.checked = Boolean(settings.stroke);
+  optStrokeWidth.value = settings.strokeWidth ?? 1.5;
+  optStrokeColor.value = settings.strokeColor || "#000000";
+  optThirdParty.checked = Boolean(settings.thirdPartyEmotes);
+  optEmoteScale.value = settings.emoteScale ?? 1.15;
+  optMaxChars.value = settings.maxChars ?? 0;
+  optClearOnSwitch.checked = settings.clearOnSwitch !== false;
+  optNg.value = settings.ngWords || "";
 
   valSpeed.textContent = settings.speed;
+  valLineHeight.textContent = Number(settings.lineHeight ?? 1.25).toFixed(2);
   valSize.textContent = settings.size;
   valOpacity.textContent = settings.opacity;
-  valLines.textContent = settings.lines;
-  valMaxChars.textContent = settings.maxChars;
+  valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
+  valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2);
+  valMaxChars.textContent = settings.maxChars ?? 0;
 
   summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF";
   hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
 }
 
 function syncStatsUI() {
-  for (const key of Object.keys(statInputs)) {
-    if (statInputs[key]) statInputs[key].checked = Boolean(statsSettings[key]);
-  }
+  statInputs.enabled.checked = Boolean(statsSettings.enabled);
+  statInputs.hideNa.checked = Boolean(statsSettings.hideNa);
+  statInputs.align.value = statsSettings.align || "center";
+  statInputs.vpos.value = statsSettings.vpos || "top";
+  statInputs.fontSize.value = statsSettings.fontSize ?? 12;
+  statInputs.bgOpacity.value = statsSettings.bgOpacity ?? 62;
+  statInputs.textOpacity.value = statsSettings.textOpacity ?? 100;
+  statInputs.fontFamily.value = statsSettings.fontFamily || "system";
+  statInputs.border.checked = statsSettings.border !== false;
+  statInputs.blur.checked = statsSettings.blur !== false;
+  statInputs.wrap.checked = Boolean(statsSettings.wrap);
+
+  ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution"].forEach((k) => {
+    if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]);
+  });
+
+  valStatFontSize.textContent = statsSettings.fontSize ?? 12;
+  valStatBgOpacity.textContent = statsSettings.bgOpacity ?? 62;
+  valStatTextOpacity.textContent = statsSettings.textOpacity ?? 100;
+
   summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF";
+  applyStatsStyle();
   statsOverlay.hidden = !statsSettings.enabled;
+}
+
+function applyStatsStyle() {
+  statsOverlay.classList.remove("is-align-left", "is-align-center", "is-align-right");
+  const align = statsSettings.align || "center";
+  statsOverlay.classList.add(`is-align-${align}`);
+  statsOverlay.classList.toggle("is-vpos-bottom", statsSettings.vpos === "bottom");
+  statsOverlay.classList.toggle("is-wrap", Boolean(statsSettings.wrap));
+  statsOverlay.classList.toggle("is-no-border", statsSettings.border === false);
+  statsOverlay.classList.toggle("is-no-blur", statsSettings.blur === false);
+
+  const bgAlpha = Math.max(0, Math.min(1, Number(statsSettings.bgOpacity ?? 62) / 100));
+  const textAlpha = Math.max(0.2, Math.min(1, Number(statsSettings.textOpacity ?? 100) / 100));
+  statsOverlay.style.backgroundColor = `rgba(18, 18, 22, ${bgAlpha})`;
+  statsOverlay.style.color = `rgba(255, 255, 255, ${textAlpha})`;
+  statsOverlay.style.fontSize = `${statsSettings.fontSize ?? 12}px`;
+  statsOverlay.style.fontFamily = FONT_STACKS[statsSettings.fontFamily] || FONT_STACKS.system;
 }
 
 function setStatus(text) {
@@ -746,10 +883,7 @@ function updateStatsOverlay() {
     pushStat(true, res);
   }
 
-  if (items.length === 0) {
-    statsOverlay.hidden = true;
-    return;
-  }
+  if (items.length === 0) { statsOverlay.hidden = true; return; }
   statsOverlay.textContent = items.join("  |  ");
   statsOverlay.hidden = false;
 }
@@ -759,6 +893,7 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
+// ===== コントロール＆フォロー中スイッチャー =====
 function closeFollowingSwitcher() {
   switcherOpen = false;
   if (followingSwitcherPopover) {
@@ -802,20 +937,14 @@ function showOverlayControls(autoHide = true) {
   clearTimeout(addonAutoHideTimer);
   if (autoHide && isLandscape && !switcherOpen && settingsModal.hidden) {
     addonAutoHideTimer = setTimeout(() => {
-      if (settingsModal.hidden && isLandscape && !switcherOpen) {
-        hideOverlayControls();
-      }
+      if (settingsModal.hidden && isLandscape && !switcherOpen) hideOverlayControls();
     }, 3200);
   }
 }
 
 function toggleOverlayControls() {
   if (!isLandscape) return;
-  if (controlsVisible) {
-    hideOverlayControls();
-  } else {
-    showOverlayControls(true);
-  }
+  if (controlsVisible) hideOverlayControls(); else showOverlayControls(true);
 }
 
 async function fetchFollowingLiveStreams({ force = false } = {}) {
@@ -831,15 +960,12 @@ async function fetchFollowingLiveStreams({ force = false } = {}) {
     }));
     return followingLiveCache;
   }
-
   if (!force && followingLiveCache.length > 0) return followingLiveCache;
-
   if (!currentUser) {
     const me = await twitchApiFetch("users");
     currentUser = me?.data?.[0] || null;
   }
   if (!currentUser?.id) return [];
-
   const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
   followingLiveCache = followed?.data || [];
   return followingLiveCache;
@@ -848,10 +974,8 @@ async function fetchFollowingLiveStreams({ force = false } = {}) {
 async function renderFollowingSwitcher({ force = false } = {}) {
   if (!followingSwitcherList) return;
   followingSwitcherList.innerHTML = `<div class="switcher-item-sub">読み込み中...</div>`;
-
   const list = await fetchFollowingLiveStreams({ force });
   followingSwitcherList.innerHTML = "";
-
   if (!list.length) {
     const empty = document.createElement("div");
     empty.className = "switcher-item-sub";
@@ -859,16 +983,13 @@ async function renderFollowingSwitcher({ force = false } = {}) {
     followingSwitcherList.appendChild(empty);
     return;
   }
-
   for (const s of list) {
     const login = normalizeChannel(s.user_login || s.user_name);
     if (!login) continue;
-
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "switcher-item-btn";
     if (login === currentChannel) btn.classList.add("is-current");
-
     const top = document.createElement("div");
     top.className = "switcher-item-top";
     const nameEl = document.createElement("span");
@@ -877,14 +998,11 @@ async function renderFollowingSwitcher({ force = false } = {}) {
     countEl.textContent = s.isFallback ? "候補" : `${formatViewerCount(s.viewer_count)}人`;
     top.appendChild(nameEl);
     top.appendChild(countEl);
-
     const sub = document.createElement("div");
     sub.className = "switcher-item-sub";
     sub.textContent = s.game_name ? `${s.game_name}・${s.title || ""}` : (s.title || "配信へ切替");
-
     btn.appendChild(top);
     btn.appendChild(sub);
-
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       switchChannelSeamless(login, {
@@ -894,18 +1012,13 @@ async function renderFollowingSwitcher({ force = false } = {}) {
           : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
       });
     });
-
     followingSwitcherList.appendChild(btn);
   }
 }
 
 async function toggleFollowingSwitcher() {
   if (!isLandscape) return;
-  if (switcherOpen) {
-    closeFollowingSwitcher();
-    showOverlayControls(true);
-    return;
-  }
+  if (switcherOpen) { closeFollowingSwitcher(); showOverlayControls(true); return; }
   switcherOpen = true;
   clearTimeout(addonAutoHideTimer);
   followingSwitcherPopover.hidden = false;
@@ -916,39 +1029,25 @@ async function toggleFollowingSwitcher() {
 async function switchChannelSeamless(channelRaw, meta = {}) {
   const ch = normalizeChannel(channelRaw);
   if (!ch) return;
-
   closeFollowingSwitcher();
   playerChannelName.textContent = meta.displayName || ch;
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
-
+  if (settings.clearOnSwitch !== false) clearAllDanmaku();
   await loadChannel(ch);
-
-  if (isLandscape && settings.enabled) {
-    connectIRC(ch);
-  }
+  if (isLandscape && settings.enabled) connectIRC(ch);
   showOverlayControls(true);
 }
 
+// ===== Twitch Player SDK =====
 function waitForTwitchSdk(timeoutMs = 6000) {
   return new Promise((resolve) => {
-    if (typeof window.Twitch !== "undefined" && window.Twitch.Player) {
-      resolve(true);
-      return;
-    }
-    if (window.__TWITCH_SDK_FAILED__) {
-      resolve(false);
-      return;
-    }
+    if (typeof window.Twitch !== "undefined" && window.Twitch.Player) { resolve(true); return; }
+    if (window.__TWITCH_SDK_FAILED__) { resolve(false); return; }
     const start = Date.now();
     const timer = setInterval(() => {
-      if (typeof window.Twitch !== "undefined" && window.Twitch.Player) {
-        clearInterval(timer);
-        resolve(true);
-      } else if (window.__TWITCH_SDK_FAILED__ || Date.now() - start >= timeoutMs) {
-        clearInterval(timer);
-        resolve(false);
-      }
+      if (typeof window.Twitch !== "undefined" && window.Twitch.Player) { clearInterval(timer); resolve(true); }
+      else if (window.__TWITCH_SDK_FAILED__ || Date.now() - start >= timeoutMs) { clearInterval(timer); resolve(false); }
     }, 150);
   });
 }
@@ -992,16 +1091,12 @@ function createTwitchPlayerInstance(channel) {
     refreshQualitySummary();
     updateStatsOverlay();
     syncAddonVisibility();
+    recalcDanmakuMetrics();
     setStatus(`「${currentChannel || targetCh}」再生準備OK`);
   });
 
-  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
-    playerReady = true;
-  });
-
-  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => {
-    setStatus(`「${currentChannel}」は現在オフラインです。`);
-  });
+  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
+  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => { setStatus(`「${currentChannel}」は現在オフラインです。`); });
 }
 
 function syncChatFrameForChannel(channel, force = false) {
@@ -1014,10 +1109,7 @@ function syncChatFrameForChannel(channel, force = false) {
 
 async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const channel = normalizeChannel(rawChannel);
-  if (!channel) {
-    setStatus("チャンネル名を入力してください。");
-    return;
-  }
+  if (!channel) { setStatus("チャンネル名を入力してください。"); return; }
 
   const seq = ++channelLoadSeq;
   const isSameChannel = (channel === currentChannel) && !forceReload;
@@ -1029,20 +1121,18 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
     lastValidFps = null;
     lastValidLatency = null;
     pendingChannel = "";
+    if (settings.clearOnSwitch !== false) clearAllDanmaku();
   }
 
   currentChannel = channel;
   input.value = channel;
   syncFavoriteButton();
-
   playerPlaceholder.classList.add("is-hidden");
   chatPlaceholder.classList.add("is-hidden");
 
   if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
     syncAddonVisibility();
-    if (isLandscape && settings.enabled && !ircConnected) {
-      connectIRC(channel, { showStatus: false });
-    }
+    if (isLandscape && settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
     updateStatsOverlay();
     setStatus(`「${channel}」再生中`);
     return;
@@ -1053,11 +1143,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
 
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
-
-  if (!sdkOk) {
-    setStatus("Twitch SDKの読み込みに失敗（通信/拡張機能を確認して再試行）");
-    return;
-  }
+  if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗（通信/拡張機能を確認して再試行）"); return; }
 
   if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
     try {
@@ -1080,10 +1166,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   }
 
   syncAddonVisibility();
-
-  if (seq === channelLoadSeq && isLandscape && settings.enabled) {
-    connectIRC(channel);
-  }
+  if (seq === channelLoadSeq && isLandscape && settings.enabled) connectIRC(channel);
 }
 
 function getQualityLabel(q) {
@@ -1137,6 +1220,7 @@ function renderQualityList() {
   }
 }
 
+// ===== 外部スタンプ =====
 async function loadThirdPartyEmotes(roomId) {
   if (!roomId || thirdPartyLoadedRoomId === roomId) return;
   thirdPartyLoadedRoomId = roomId;
@@ -1154,12 +1238,10 @@ async function loadThirdPartyEmotes(roomId) {
     fetchSafe("https://7tv.io/v3/emote-sets/global"),
     fetchSafe(`https://7tv.io/v3/users/twitch/${encodeURIComponent(roomId)}`)
   ]);
-
   const add7tvSet = (emotesArr) => {
     if (!Array.isArray(emotesArr)) return;
     for (const em of emotesArr) {
-      const name = em?.name;
-      const host = em?.data?.host;
+      const name = em?.name, host = em?.data?.host;
       if (!name || !host?.url) continue;
       const files = Array.isArray(host.files) ? host.files : [];
       const picked = files.find((f) => f.name === "2x.webp") || files.find((f) => f.name === "2x.gif") || files.find((f) => f.name === "2x.avif") || files.find((f) => f.name === "1x.webp") || files[0];
@@ -1173,7 +1255,6 @@ async function loadThirdPartyEmotes(roomId) {
     fetchSafe("https://api.betterttv.net/3/cached/emotes/global"),
     fetchSafe(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(roomId)}`)
   ]);
-
   const addBttvList = (list) => {
     if (!Array.isArray(list)) return;
     for (const em of list) {
@@ -1223,14 +1304,15 @@ function parseEmotesTag(tagsStr) {
   return list;
 }
 
-function buildDanmakuContent(text, emotes) {
-  const frag = document.createDocumentFragment();
-  const emoteHeight = Math.round(settings.size * 1.15);
+function buildDanmakuBody(text, emotes) {
+  const body = document.createElement("span");
+  body.className = "danmaku-body";
+  const emoteHeight = Math.round(settings.size * Number(settings.emoteScale ?? 1.15));
 
   const appendTextWithThirdParty = (chunk) => {
     if (!chunk) return;
     if (!settings.thirdPartyEmotes || thirdPartyEmotes.size === 0) {
-      frag.appendChild(document.createTextNode(chunk));
+      body.appendChild(document.createTextNode(chunk));
       return;
     }
     for (const tok of chunk.split(/(\s+)/)) {
@@ -1241,14 +1323,14 @@ function buildDanmakuContent(text, emotes) {
         img.className = "danmaku-emote";
         img.src = url; img.alt = tok; img.decoding = "async";
         img.style.height = `${emoteHeight}px`;
-        frag.appendChild(img);
-      } else frag.appendChild(document.createTextNode(tok));
+        body.appendChild(img);
+      } else body.appendChild(document.createTextNode(tok));
     }
   };
 
   if (!emotes || emotes.length === 0) {
     appendTextWithThirdParty(text);
-    return frag;
+    return body;
   }
 
   let cursor = 0;
@@ -1260,11 +1342,100 @@ function buildDanmakuContent(text, emotes) {
     img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
     img.alt = text.slice(em.start, em.end + 1); img.decoding = "async";
     img.style.height = `${emoteHeight}px`;
-    frag.appendChild(img);
+    body.appendChild(img);
     cursor = em.end + 1;
   }
   if (cursor < text.length) appendTextWithThirdParty(text.slice(cursor));
-  return frag;
+  return body;
+}
+
+// ===== 注釈1ベース：段数計算・空き段選択・要素幅解放・長さ補正 =====
+function recalcDanmakuMetrics() {
+  if (!danmakuLayer) return;
+  const rect = danmakuLayer.getBoundingClientRect();
+  danmakuContainerWidth = rect.width > 0 ? rect.width : (window.innerWidth || 700);
+  const containerHeight = rect.height > 0 ? rect.height : 480;
+  const density = Math.max(0, Math.min(3, Number(settings.density ?? 3)));
+  const percent = (density + 1) / 4;
+  const lhMult = Number(settings.lineHeight ?? 1.25);
+  const lineHeight = settings.size * lhMult;
+  const nextMax = Math.max(Math.floor((containerHeight / lineHeight) * percent), 1);
+
+  maxStack = nextMax;
+  danmakuLayer.style.setProperty("--width", `${danmakuContainerWidth}px`);
+  danmakuLayer.style.setProperty("--line-height-em", `${lhMult}em`);
+
+  if (stackCounts.length < maxStack) {
+    while (stackCounts.length < maxStack) stackCounts.push(0);
+  } else if (stackCounts.length > maxStack) {
+    stackCounts = stackCounts.slice(0, maxStack);
+  }
+}
+
+function getProperStack() {
+  if (stackCounts.length !== maxStack) recalcDanmakuMetrics();
+  // 1. 使用中0の段を優先
+  for (let i = 0; i < stackCounts.length; i++) {
+    if ((stackCounts[i] || 0) === 0) {
+      stackCounts[i] = 1;
+      return i;
+    }
+  }
+  // 2. 全段使用中なら最小カウントの段
+  let minIdx = 0;
+  let minVal = stackCounts[0] || 0;
+  for (let i = 1; i < stackCounts.length; i++) {
+    const v = stackCounts[i] || 0;
+    if (v < minVal) { minVal = v; minIdx = i; }
+  }
+  stackCounts[minIdx] = minVal + 1;
+  return minIdx;
+}
+
+function releaseStack(stackIdx) {
+  if (stackIdx >= 0 && stackIdx < stackCounts.length) {
+    stackCounts[stackIdx] = Math.max(0, (stackCounts[stackIdx] || 0) - 1);
+  }
+}
+
+function startDanmakuTrackerLoop() {
+  if (danmakuRafId !== null) return;
+  const tick = () => {
+    if (!isLandscape || activeDanmakuTrackers.size === 0) {
+      danmakuRafId = null;
+      return;
+    }
+    const containerRight = danmakuLayer.getBoundingClientRect().right;
+    for (const tracker of Array.from(activeDanmakuTrackers)) {
+      if (!tracker.el.isConnected) {
+        if (!tracker.released) { releaseStack(tracker.stack); tracker.released = true; }
+        activeDanmakuTrackers.delete(tracker);
+        continue;
+      }
+      if (!tracker.released) {
+        const rect = tracker.el.getBoundingClientRect();
+        // 弾幕右端がコンテナ右端より十分内側へ入ったら同段を再利用可能にする
+        if (containerRight >= rect.right + 120) {
+          releaseStack(tracker.stack);
+          tracker.released = true;
+          activeDanmakuTrackers.delete(tracker);
+        }
+      }
+    }
+    if (activeDanmakuTrackers.size > 0) {
+      danmakuRafId = requestAnimationFrame(tick);
+    } else {
+      danmakuRafId = null;
+    }
+  };
+  danmakuRafId = requestAnimationFrame(tick);
+}
+
+function clearAllDanmaku() {
+  if (danmakuLayer) danmakuLayer.innerHTML = "";
+  activeDanmakuTrackers.clear();
+  stackCounts = new Array(Math.max(1, maxStack)).fill(0);
+  if (danmakuRafId !== null) { cancelAnimationFrame(danmakuRafId); danmakuRafId = null; }
 }
 
 function isOverMaxChars(text) {
@@ -1274,37 +1445,87 @@ function isOverMaxChars(text) {
 
 function isBlockedByNG(text) {
   if (!settings.ngWords) return false;
-  const words = settings.ngWords.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
+  const tokens = settings.ngWords.split(",").map((w) => w.trim()).filter(Boolean);
   const lower = text.toLowerCase();
-  return words.some((w) => lower.includes(w));
+  for (const tok of tokens) {
+    // /pattern/flags 形式なら正規表現判定
+    if (tok.startsWith("/") && tok.lastIndexOf("/") > 0) {
+      const lastSlash = tok.lastIndexOf("/");
+      const pattern = tok.slice(1, lastSlash);
+      const flags = tok.slice(lastSlash + 1);
+      try {
+        const re = new RegExp(pattern, flags);
+        if (re.test(text)) return true;
+        continue;
+      } catch {
+        // 不正な正規表現は通常部分一致にフォールバック
+      }
+    }
+    if (lower.includes(tok.toLowerCase())) return true;
+  }
+  return false;
 }
 
-function spawnDanmaku(text, emotes = [], { bypassLimit = false } = {}) {
+function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}) {
   if (!isLandscape || !settings.enabled || !text) return;
   if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return;
 
+  recalcDanmakuMetrics();
+  const stack = getProperStack();
+
   const el = document.createElement("div");
   el.className = "danmaku-item";
-  el.appendChild(buildDanmakuContent(text, emotes));
+  if (settings.shadow) el.classList.add("has-shadow");
+  if (settings.stroke) el.classList.add("has-stroke");
+
+  el.dataset.stack = String(stack);
+  el.style.setProperty("--stack", String(stack));
+  el.style.setProperty("--duration", String(settings.speed));
+  el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`);
+  el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
+  el.style.setProperty("--danmaku-easing", settings.easing === "curve" ? "cubic-bezier(0.19, 0.34, 0.86, 0.71)" : "linear");
+
   el.style.fontSize = `${settings.size}px`;
-  el.style.opacity = `${settings.opacity / 100}`;
-  el.style.animationDuration = `${settings.speed}s`;
+  el.style.fontWeight = String(settings.fontWeight || "700");
+  el.style.fontFamily = FONT_STACKS[settings.fontFamily] || FONT_STACKS.system;
+  el.style.opacity = `${(settings.opacity ?? 85) / 100}`;
+  el.style.color = settings.textColor || "#ffffff";
 
-  const layerWidth = danmakuLayer.clientWidth || 700;
-  const layerHeight = danmakuLayer.clientHeight || 360;
-  const laneCount = Math.max(1, settings.lines);
-  const laneHeight = Math.max(settings.size + 6, Math.floor((layerHeight - 20) / laneCount));
-  const lane = laneIndex % laneCount;
-  laneIndex += 1;
+  if (settings.showUsername && username) {
+    const uEl = document.createElement("span");
+    uEl.className = "danmaku-username";
+    uEl.textContent = `${username}:`;
+    if (color) uEl.style.color = color;
+    el.appendChild(uEl);
+  }
 
-  el.style.top = `${8 + lane * laneHeight}px`;
+  const bodyEl = buildDanmakuBody(text, emotes);
+  el.appendChild(bodyEl);
   danmakuLayer.appendChild(el);
 
-  const itemWidth = el.offsetWidth || 240;
-  el.style.setProperty("--move-distance", `-${layerWidth + itemWidth + 40}px`);
-  el.addEventListener("animationend", () => el.remove());
+  // 本文幅を測定して --length を設定（長さ補正モード時のみ）
+  const bodyWidth = bodyEl.getBoundingClientRect().width || 0;
+  const lengthRatio = settings.timingMode === "fixed"
+    ? 0
+    : (danmakuContainerWidth > 0 ? bodyWidth / danmakuContainerWidth : 0);
+  el.style.setProperty("--length", lengthRatio.toFixed(3));
+
+  const tracker = { el, stack, released: false };
+  activeDanmakuTrackers.add(tracker);
+  startDanmakuTrackerLoop();
+
+  const cleanup = () => {
+    if (!tracker.released) { releaseStack(stack); tracker.released = true; }
+    activeDanmakuTrackers.delete(tracker);
+    if (el.isConnected) el.remove();
+  };
+
+  el.addEventListener("animationend", cleanup, { once: true });
+  const maxMs = Math.ceil((Number(settings.speed) * (lengthRatio + 1) + 2) * 1000);
+  setTimeout(cleanup, maxMs);
 }
 
+// ===== 匿名IRC接続 =====
 function disconnectIRC() {
   ircConnected = false;
   if (ircSocket) {
@@ -1335,10 +1556,7 @@ function connectIRC(channel, { showStatus = true } = {}) {
   ws.addEventListener("message", (event) => {
     for (const line of String(event.data).split("\r\n")) {
       if (!line) continue;
-      if (line.startsWith("PING ")) {
-        ws.send(line.replace("PING", "PONG"));
-        continue;
-      }
+      if (line.startsWith("PING ")) { ws.send(line.replace("PING", "PONG")); continue; }
       if (line.includes(" PRIVMSG #")) {
         let tagsStr = "", rest = line;
         if (rest.startsWith("@")) {
@@ -1350,12 +1568,17 @@ function connectIRC(channel, { showStatus = true } = {}) {
           currentRoomId = roomId;
           loadThirdPartyEmotes(roomId);
         }
+        const displayName = parseTagValue(tagsStr, "display-name");
+        const color = parseTagValue(tagsStr, "color");
         const idx = rest.indexOf(" PRIVMSG #");
         if (idx === -1) continue;
         const after = rest.slice(idx);
         const msgStart = after.indexOf(" :");
         if (msgStart !== -1) {
-          spawnDanmaku(after.slice(msgStart + 2).trim(), parseEmotesTag(tagsStr));
+          spawnDanmaku(after.slice(msgStart + 2).trim(), parseEmotesTag(tagsStr), {
+            username: displayName,
+            color
+          });
         }
       }
     }
@@ -1471,6 +1694,7 @@ function syncOrientationMode() {
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
   if (!settingsModal.hidden) settingsModal.classList.toggle("is-landscape", !osIsLandscape);
+  recalcDanmakuMetrics();
 }
 
 function enterLandscape() {
@@ -1481,6 +1705,7 @@ function enterLandscape() {
   document.body.style.overflow = "hidden";
   syncOrientationMode();
   syncAddonVisibility();
+  recalcDanmakuMetrics();
   showOverlayControls(true);
 
   if (channel) {
@@ -1497,14 +1722,14 @@ function exitLandscape() {
   playerWrap.appendChild(playerContainer);
   landscapeOverlay.hidden = true;
   document.body.style.overflow = "";
-  danmakuLayer.innerHTML = "";
+  clearAllDanmaku();
   disconnectIRC();
   syncAddonVisibility();
   showOverlayControls(false);
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
-window.addEventListener("resize", syncOrientationMode);
+window.addEventListener("resize", () => { syncOrientationMode(); recalcDanmakuMetrics(); });
 
 function findBestVideoForPip() {
   const candidates = [];
@@ -1514,11 +1739,9 @@ function findBestVideoForPip() {
   }
   return candidates.find((v) => typeof v.requestPictureInPicture === "function") || null;
 }
-
 function syncPipButtonState() {
   if (hudPipBtn) hudPipBtn.classList.toggle("is-pip-active", Boolean(document.pictureInPictureElement));
 }
-
 async function togglePictureInPicture() {
   try {
     if (document.pictureInPictureElement) {
@@ -1540,7 +1763,6 @@ async function togglePictureInPicture() {
     setStatus("この環境では外部ボタンからPiPを起動できません");
   } finally { syncPipButtonState(); }
 }
-
 document.addEventListener("enterpictureinpicture", syncPipButtonState);
 document.addEventListener("leavepictureinpicture", syncPipButtonState);
 
@@ -1552,7 +1774,7 @@ function dismissPairingPrompts() {
 ["scroll", "touchmove", "resize", "orientationchange"].forEach((ev) => window.addEventListener(ev, dismissPairingPrompts, { passive: true }));
 document.addEventListener("DOMContentLoaded", dismissPairingPrompts);
 
-function isEditableTarget(target) { return Boolean(target && target.closest("input, textarea")); }
+function isEditableTarget(target) { return Boolean(target && target.closest("input, textarea, select")); }
 document.addEventListener("contextmenu", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
 document.addEventListener("selectstart", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
 document.addEventListener("touchstart", (e) => {
@@ -1579,27 +1801,12 @@ hudFullscreenBtn.addEventListener("click", (e) => {
   if (isLandscape) exitLandscape(); else enterLandscape();
 });
 
-if (hudSwitchBtn) {
-  hudSwitchBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleFollowingSwitcher();
-  });
-}
-
-if (switcherRefreshBtn) {
-  switcherRefreshBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    renderFollowingSwitcher({ force: true });
-  });
-}
+if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleFollowingSwitcher(); });
+if (switcherRefreshBtn) switcherRefreshBtn.addEventListener("click", (e) => { e.stopPropagation(); renderFollowingSwitcher({ force: true }); });
 
 if (hudPipBtn) {
   hudPipBtn.classList.add("is-pip-btn");
-  hudPipBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    togglePictureInPicture();
-    showOverlayControls(true);
-  });
+  hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePictureInPicture(); showOverlayControls(true); });
 }
 
 hudDanmakuBtn.addEventListener("click", (e) => {
@@ -1609,12 +1816,12 @@ hudDanmakuBtn.addEventListener("click", (e) => {
   syncSettingsUI();
   updateStatsOverlay();
   if (!settings.enabled) {
-    danmakuLayer.innerHTML = "";
+    clearAllDanmaku();
     disconnectIRC();
     setStatus("弾幕をOFFにしました");
   } else if (isLandscape && currentChannel) {
     connectIRC(currentChannel);
-    spawnDanmaku("弾幕ON（チャット接続中）", [], { bypassLimit: true });
+    spawnDanmaku("弾幕ON（チャット接続中）", [], { username: "System", bypassLimit: true });
   } else setStatus("弾幕をONにしました");
   showOverlayControls(true);
 });
@@ -1642,23 +1849,39 @@ if (runDiagnosticsBtn) runDiagnosticsBtn.addEventListener("click", runAdvancedPl
 if (copyDiagnosticsBtn) copyDiagnosticsBtn.addEventListener("click", copyAdvancedDiagnostics);
 
 saveSettingsBtn.addEventListener("click", () => { saveSettings(); showSettingsView("main"); });
+if (clearDanmakuBtn) clearDanmakuBtn.addEventListener("click", () => { clearAllDanmaku(); setStatus("弾幕を消去しました"); });
 
 testDanmakuBtn.addEventListener("click", () => {
   saveSettings();
   if (!isLandscape) { alert("全画面（右上の⛶）にすると弾幕が流れます！"); return; }
-  spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
+  spawnDanmaku("テスト弾幕 Kappa いい感じ！長文テストもしっかり速度補正されるよ！", [{ id: "25", start: 6, end: 10 }], { username: "TCP", color: "#bf94ff", bypassLimit: true });
 });
 
-Object.values(statInputs).forEach((el) => { if (el) el.addEventListener("change", saveStatsSettings); });
+// オーバーレイ設定の即時反映
+Object.values(statInputs).forEach((el) => {
+  if (!el) return;
+  el.addEventListener("change", saveStatsSettings);
+  if (el.type === "range") {
+    el.addEventListener("input", () => {
+      valStatFontSize.textContent = statInputs.fontSize.value;
+      valStatBgOpacity.textContent = statInputs.bgOpacity.value;
+      valStatTextOpacity.textContent = statInputs.textOpacity.value;
+      saveStatsSettings();
+    });
+  }
+});
 
-[optSpeed, optSize, optOpacity, optLines, optMaxChars].forEach((el) => {
-  el.addEventListener("input", () => {
-    valSpeed.textContent = optSpeed.value;
-    valSize.textContent = optSize.value;
-    valOpacity.textContent = optOpacity.value;
-    valLines.textContent = optLines.value;
-    valMaxChars.textContent = optMaxChars.value;
-  });
+// 弾幕スライダー数値即時表示
+[
+  [optSpeed, valSpeed, (v) => v],
+  [optLineHeight, valLineHeight, (v) => Number(v).toFixed(2)],
+  [optSize, valSize, (v) => v],
+  [optOpacity, valOpacity, (v) => v],
+  [optStrokeWidth, valStrokeWidth, (v) => Number(v).toFixed(1)],
+  [optEmoteScale, valEmoteScale, (v) => Number(v).toFixed(2)],
+  [optMaxChars, valMaxChars, (v) => v]
+].forEach(([el, label, fmt]) => {
+  if (el && label) el.addEventListener("input", () => { label.textContent = fmt(el.value); });
 });
 
 navHomeBtn.addEventListener("click", () => switchPage("home"));
@@ -1691,6 +1914,7 @@ syncAuthUI();
 syncSettingsUI();
 syncStatsUI();
 syncAddonVisibility();
+recalcDanmakuMetrics();
 startStatsLoop();
 showOverlayControls(false);
 renderHomeData();
