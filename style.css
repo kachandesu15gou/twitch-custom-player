@@ -11,6 +11,16 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 html,
@@ -21,6 +31,7 @@ body {
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .app {
@@ -139,12 +150,15 @@ button {
   border-top: 1px solid var(--border);
 }
 
-/* 疑似横画面オーバーレイ（ノッチ側に寄せた配置） */
+/* 疑似横画面オーバーレイ（OSが横向きになったら回転解除） */
 .landscape-overlay {
   position: fixed;
   inset: 0;
   z-index: 9000;
   background: #000;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .landscape-overlay[hidden] {
@@ -163,6 +177,14 @@ button {
   justify-content: flex-start;
   padding: 0 0 0 8px;
   background: #000;
+}
+
+.landscape-overlay.is-os-landscape .landscape-stage {
+  width: 100vw;
+  height: 100dvh;
+  transform: translate(-50%, -50%) rotate(0deg);
+  justify-content: center;
+  padding: 0 env(safe-area-inset-left) 0 env(safe-area-inset-right);
 }
 
 .landscape-player-slot {
@@ -190,6 +212,9 @@ button {
   z-index: 20;
   pointer-events: none;
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .danmaku-item {
@@ -210,6 +235,9 @@ button {
   animation-name: danmaku-scroll;
   animation-timing-function: linear;
   animation-fill-mode: forwards;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .danmaku-emote {
@@ -217,6 +245,9 @@ button {
   vertical-align: middle;
   display: inline-block;
   flex-shrink: 0;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
 }
 
 @keyframes danmaku-scroll {
@@ -274,7 +305,6 @@ button {
   overflow: hidden;
 }
 
-/* 横画面中に開いたときだけ90度回転して横向き画面にフィットさせる */
 .settings-modal.is-landscape .settings-card {
   transform: rotate(90deg);
   width: min(86dvh, 520px);

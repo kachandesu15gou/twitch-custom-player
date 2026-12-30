@@ -196,7 +196,6 @@ async function loadThirdPartyEmotes(roomId) {
     }
   };
 
-  // 7TV（グローバル + チャンネル）
   const [stvGlobal, stvUser] = await Promise.all([
     fetchSafe("https://7tv.io/v3/emote-sets/global"),
     fetchSafe(`https://7tv.io/v3/users/twitch/${encodeURIComponent(roomId)}`)
@@ -223,7 +222,6 @@ async function loadThirdPartyEmotes(roomId) {
   add7tvSet(stvGlobal?.emotes);
   add7tvSet(stvUser?.emote_set?.emotes);
 
-  // BTTV（グローバル + チャンネル）
   const [bttvGlobal, bttvUser] = await Promise.all([
     fetchSafe("https://api.betterttv.net/3/cached/emotes/global"),
     fetchSafe(`https://api.betterttv.net/3/cached/users/twitch/${encodeURIComponent(roomId)}`)
@@ -241,7 +239,6 @@ async function loadThirdPartyEmotes(roomId) {
   addBttvList(bttvUser?.channelEmotes);
   addBttvList(bttvUser?.sharedEmotes);
 
-  // FFZ（チャンネル）
   const ffzRoom = await fetchSafe(`https://api.frankerfacez.com/v1/room/id/${encodeURIComponent(roomId)}`);
   const sets = ffzRoom?.sets;
   if (sets && typeof sets === "object") {
@@ -353,7 +350,6 @@ function buildDanmakuContent(text, emotes) {
 function isOverMaxChars(text) {
   const limit = Number(settings.maxChars) || 0;
   if (limit <= 0) return false;
-  // サロゲートペア（絵文字など）を考慮して文字数を数える
   return Array.from(text).length > limit;
 }
 
@@ -468,15 +464,48 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 }
 
-/* モーダル開閉（横画面時は90度回転して向きを揃える） */
+/* モーダル開閉 */
 function openSettingsModal() {
   syncSettingsUI();
-  settingsModal.classList.toggle("is-landscape", isLandscape);
+  const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
+  settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
   settingsModal.hidden = false;
 }
 
 function closeSettingsModal() {
   settingsModal.hidden = true;
+}
+
+/* 画面向きの同期（OSが横向きならCSS疑似回転を解除） */
+function syncOrientationMode() {
+  if (!isLandscape) {
+    landscapeOverlay.classList.remove("is-os-landscape");
+    settingsModal.classList.remove("is-landscape");
+    return;
+  }
+  const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
+  landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
+  if (!settingsModal.hidden) {
+    settingsModal.classList.toggle("is-landscape", !osIsLandscape);
+  }
+}
+
+async function tryLockLandscape() {
+  try {
+    if (screen.orientation && typeof screen.orientation.lock === "function") {
+      await screen.orientation.lock("landscape");
+    }
+  } catch {
+    // iOS Safari はロック非対応のためCSS疑似横画面へフォールバック
+  }
+}
+
+function unlockOrientation() {
+  try {
+    if (screen.orientation && typeof screen.orientation.unlock === "function") {
+      screen.orientation.unlock();
+    }
+  } catch {}
 }
 
 /* 縦横切り替え */
@@ -486,6 +515,8 @@ function enterLandscape() {
   landscapeSlot.insertBefore(playerBox, danmakuLayer);
   landscapeOverlay.hidden = false;
   document.body.style.overflow = "hidden";
+  tryLockLandscape();
+  syncOrientationMode();
 
   if (channel) {
     currentChannel = channel;
@@ -498,12 +529,32 @@ function enterLandscape() {
 function exitLandscape() {
   isLandscape = false;
   settingsModal.classList.remove("is-landscape");
+  landscapeOverlay.classList.remove("is-os-landscape");
   playerWrap.appendChild(playerBox);
   landscapeOverlay.hidden = true;
   document.body.style.overflow = "";
   danmakuLayer.innerHTML = "";
   disconnectIRC();
+  unlockOrientation();
 }
+
+window.addEventListener("orientationchange", syncOrientationMode);
+window.addEventListener("resize", syncOrientationMode);
+
+/* 長押し選択・コンテキストメニューの抑止（コピー誤爆対策） */
+document.addEventListener("contextmenu", (e) => {
+  if (isLandscape || e.target.closest("#landscape-overlay, #danmaku-layer")) {
+    e.preventDefault();
+  }
+});
+
+document.addEventListener("selectionchange", () => {
+  if (!isLandscape) return;
+  const sel = window.getSelection && window.getSelection();
+  if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+    sel.removeAllRanges();
+  }
+});
 
 /* イベント登録 */
 form.addEventListener("submit", (e) => {
