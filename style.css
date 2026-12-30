@@ -1389,3 +1389,109 @@ button {
 .channel-page-scroll {
   padding: 0 0 calc(24px + env(safe-area-inset-bottom)) !important;
 }
+
+
+/* ===== v9.7.0 フォロー中一覧・アーカイブチャット ===== */
+.following-all-wrap {
+  margin-top: 20px;
+}
+
+.following-avatar-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 8px;
+}
+
+.following-avatar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 4px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.following-avatar-ring {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  padding: 2px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.following-avatar-item.is-live .following-avatar-ring {
+  border-color: #eb0400;
+}
+
+.following-avatar-img,
+.following-avatar-fallback {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+}
+
+.following-avatar-name {
+  width: 100%;
+  font-size: 0.74rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.following-avatar-state {
+  font-size: 0.65rem;
+  color: var(--muted);
+}
+
+.following-avatar-item.is-live .following-avatar-state {
+  color: #ff6b6b;
+  font-weight: 800;
+}
+
+.vod-chat-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+}
+
+.vod-chat-status {
+  padding: 6px 10px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.vod-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.8rem;
+}
+
+.vod-chat-row {
+  display: flex;
+  gap: 6px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.vod-chat-time { color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.vod-chat-user { font-weight: 700; flex-shrink: 0; }

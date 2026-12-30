@@ -546,12 +546,16 @@ async function renderHomeData() {
   }
   if (!currentUser) { const me = await twitchApiFetch("users"); currentUser = me?.data?.[0] || null; }
   if (currentUser?.id) {
-    const list = await fetchFollowingLiveStreams({ force: true });
+    const [list, followedAll] = await Promise.all([
+      fetchFollowingLiveStreams({ force: true }),
+      fetchAllFollowedChannels(currentUser.id)
+    ]);
     knownLiveStreamIds = new Set(list.map((s) => s.id).filter(Boolean));
     livePollInitialized = true;
     startFollowingLivePolling();
     followingEmptyMsg.hidden = list.length > 0; followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
     list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
+    renderFollowingAllList(followedAll, list);
   }
   const live = await twitchApiFetch("streams?first=25&language=ja");
   const liveList = await attachAvatarsToStreams(live?.data || []);
@@ -989,11 +993,13 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   currentVideoTitle = title || `VOD ${vid}`;
   if (channelLogin) { currentChannel = normalizeChannel(channelLogin); input.value = currentChannel; }
   disconnectIRC();
+  stopVodReplayLoop();
   clearAllDanmaku();
   activeChatChannel = "";
+  chatFrame.hidden = true;
   chatFrame.src = "about:blank";
-  chatPlaceholder.textContent = "アーカイブ再生中はリアルタイムチャット／弾幕は無効です。";
-  chatPlaceholder.classList.remove("is-hidden");
+  chatPlaceholder.classList.add("is-hidden");
+  startVodReplayLoop(vid);
   playerPlaceholder.classList.add("is-hidden");
   setStatus(`アーカイブを読み込み中...`);
   const sdkOk = await waitForTwitchSdk(6000);
@@ -1035,6 +1041,9 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
     if (settings.clearOnSwitch !== false) clearAllDanmaku();
   }
   currentChannel = channel; input.value = channel; syncFavoriteButton();
+  stopVodReplayLoop();
+  if (vodChatPanel) vodChatPanel.hidden = true;
+  chatFrame.hidden = false;
   playerPlaceholder.classList.add("is-hidden"); chatPlaceholder.classList.add("is-hidden");
   if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
     syncAddonVisibility(); if (isLandscape && settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
@@ -1897,3 +1906,270 @@ const playerChannelMetaEl = document.querySelector(".player-channel-meta");
 if (playerChannelMetaEl) playerChannelMetaEl.addEventListener("click", () => {
   if (currentChannel) openChannelPage(currentChannel, { displayName: playerChannelName?.textContent || currentChannel });
 });
+
+
+// ===== v9.7.0 追加DOM参照・VODリプレイ状態 =====
+const followingAllWrap = document.getElementById("following-all-wrap");
+const followingAllList = document.getElementById("following-all-list");
+const vodChatPanel = document.getElementById("vod-chat-panel");
+const vodChatStatus = document.getElementById("vod-chat-status");
+const vodChatMessages = document.getElementById("vod-chat-messages");
+
+let vodComments = [];
+let vodCommentIndex = 0;
+let vodReplayTimerId = null;
+let vodLastSeekSec = -1;
+let vodChatUnavailableReason = "";
+
+async function fetchAllFollowedChannels(userId) {
+  const results = [];
+  let cursor = "";
+  for (let page = 0; page < 5; page++) {
+    const q = `channels/followed?user_id=${encodeURIComponent(userId)}&first=100${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`;
+    const res = await twitchApiFetch(q);
+    const items = res?.data || [];
+    results.push(...items);
+    cursor = res?.pagination?.cursor || "";
+    if (!cursor || items.length === 0) break;
+  }
+  if (results.length === 0) return [];
+
+  const ids = Array.from(new Set(results.map((r) => r.broadcaster_id).filter(Boolean)));
+  const avatarMap = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const uRes = await twitchApiFetch(`users?${chunk.map((id) => `id=${encodeURIComponent(id)}`).join("&")}`);
+    (uRes?.data || []).forEach((u) => avatarMap.set(u.id, u.profile_image_url || ""));
+  }
+
+  return results.map((r) => ({
+    id: r.broadcaster_id,
+    login: normalizeChannel(r.broadcaster_login || r.broadcaster_name),
+    displayName: r.broadcaster_name || r.broadcaster_login,
+    avatar: avatarMap.get(r.broadcaster_id) || ""
+  }));
+}
+
+function renderFollowingAllList(followedChannels, liveStreams) {
+  if (!followingAllWrap || !followingAllList) return;
+  followingAllList.innerHTML = "";
+
+  const liveMap = new Map();
+  (liveStreams || []).forEach((s) => {
+    const login = normalizeChannel(s.user_login || s.user_name);
+    if (login) liveMap.set(login, s);
+  });
+
+  const merged = new Map();
+  (followedChannels || []).forEach((ch) => {
+    if (!ch.login) return;
+    const live = liveMap.get(ch.login);
+    merged.set(ch.login, {
+      login: ch.login,
+      displayName: live?.user_name || ch.displayName || ch.login,
+      avatar: live?.profile_image_url || ch.avatar || "",
+      isLive: Boolean(live),
+      stream: live || null
+    });
+  });
+
+  if (merged.size === 0 && favoriteChannels.length > 0) {
+    favoriteChannels.forEach((login) => {
+      const ch = normalizeChannel(login);
+      if (!ch) return;
+      const live = liveMap.get(ch);
+      merged.set(ch, {
+        login: ch,
+        displayName: live?.user_name || ch,
+        avatar: live?.profile_image_url || "",
+        isLive: Boolean(live),
+        stream: live || null
+      });
+    });
+  }
+
+  const list = Array.from(merged.values()).sort((a, b) => Number(b.isLive) - Number(a.isLive));
+  if (list.length === 0) {
+    followingAllWrap.hidden = true;
+    return;
+  }
+
+  list.forEach((item) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `following-avatar-item${item.isLive ? " is-live" : ""}`;
+
+    const ring = document.createElement("div");
+    ring.className = "following-avatar-ring";
+    if (item.avatar) {
+      const img = document.createElement("img");
+      img.className = "following-avatar-img";
+      img.src = item.avatar;
+      img.alt = "";
+      img.loading = "lazy";
+      img.addEventListener("error", () => {
+        const fb = document.createElement("div");
+        fb.className = "following-avatar-fallback";
+        fb.textContent = item.displayName.slice(0, 1).toUpperCase();
+        img.replaceWith(fb);
+      });
+      ring.appendChild(img);
+    } else {
+      const fb = document.createElement("div");
+      fb.className = "following-avatar-fallback";
+      fb.textContent = item.displayName.slice(0, 1).toUpperCase();
+      ring.appendChild(fb);
+    }
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "following-avatar-name";
+    nameEl.textContent = item.displayName;
+
+    const stateEl = document.createElement("span");
+    stateEl.className = "following-avatar-state";
+    stateEl.textContent = item.isLive ? "LIVE" : "オフライン";
+
+    btn.appendChild(ring);
+    btn.appendChild(nameEl);
+    btn.appendChild(stateEl);
+
+    btn.addEventListener("click", () => {
+      openChannelPage(item.login, {
+        displayName: item.displayName,
+        thumbnail: item.avatar || ""
+      });
+    });
+
+    followingAllList.appendChild(btn);
+  });
+
+  followingAllWrap.hidden = false;
+}
+
+function stopVodReplayLoop() {
+  if (vodReplayTimerId) {
+    clearInterval(vodReplayTimerId);
+    vodReplayTimerId = null;
+  }
+  vodLastSeekSec = -1;
+}
+
+function appendVodChatMessage(comment) {
+  if (!vodChatMessages) return;
+  const row = document.createElement("div");
+  row.className = "vod-chat-row";
+  const sec = Math.max(0, Math.floor(Number(comment.offsetSec || 0)));
+  const mm = String(Math.floor(sec / 60)).padStart(2, "0");
+  const ss = String(sec % 60).padStart(2, "0");
+
+  const t = document.createElement("span");
+  t.className = "vod-chat-time";
+  t.textContent = `${mm}:${ss}`;
+
+  const u = document.createElement("span");
+  u.className = "vod-chat-user";
+  u.textContent = comment.username || "viewer";
+  if (comment.color) u.style.color = comment.color;
+
+  const txt = document.createElement("span");
+  txt.className = "vod-chat-text";
+  txt.textContent = comment.text || "";
+
+  row.appendChild(t);
+  row.appendChild(u);
+  row.appendChild(txt);
+  vodChatMessages.appendChild(row);
+  while (vodChatMessages.children.length > 150) {
+    vodChatMessages.firstElementChild.remove();
+  }
+  vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
+}
+
+async function fetchVodCommentsBestEffort(videoId) {
+  vodComments = [];
+  vodCommentIndex = 0;
+  vodChatUnavailableReason = "";
+
+  try {
+    const res = await fetch("https://gql.twitch.tv/gql", {
+      method: "POST",
+      headers: {
+        "Client-ID": "kimne78kx3ncx6brgo4mv6wki5h1ko",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        operationName: "VideoCommentsByLogin",
+        variables: { videoID: String(videoId), contentOffsetSeconds: 0 },
+        extensions: {
+          persistedQuery: {
+            version: 1,
+            sha256Hash: "b70a3591ff0f4e0313d126c6a16e2d76a10a1fb5e3706670d599f1389717e44d"
+          }
+        }
+      })
+    });
+    if (!res.ok) {
+      vodChatUnavailableReason = `GQL応答エラー (${res.status})`;
+      return;
+    }
+    const json = await res.json();
+    const edges = json?.data?.video?.comments?.edges || [];
+    vodComments = edges
+      .map((e) => {
+        const node = e?.node;
+        const text = (node?.message?.fragments || []).map((f) => f?.text || "").join("").trim();
+        return {
+          offsetSec: Number(node?.contentOffsetSeconds || 0),
+          username: node?.commenter?.displayName || node?.commenter?.login || "viewer",
+          color: node?.message?.userColor || "",
+          text
+        };
+      })
+      .filter((c) => c.text);
+  } catch {
+    vodChatUnavailableReason = "ブラウザ制限（CORS等）により過去チャットを取得できませんでした";
+  }
+}
+
+function startVodReplayLoop(videoId) {
+  stopVodReplayLoop();
+  if (vodChatPanel) vodChatPanel.hidden = false;
+  if (vodChatMessages) vodChatMessages.innerHTML = "";
+  if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中...";
+
+  fetchVodCommentsBestEffort(videoId).then(() => {
+    if (playbackMode !== "vod" || currentVideoId !== videoId) return;
+    if (!vodComments.length) {
+      if (vodChatStatus) {
+        vodChatStatus.textContent = vodChatUnavailableReason || "このアーカイブの過去チャットは取得できませんでした。";
+      }
+      return;
+    }
+    if (vodChatStatus) {
+      vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得）`;
+    }
+  });
+
+  vodReplayTimerId = setInterval(() => {
+    if (playbackMode !== "vod" || !twitchPlayer || !playerReady) return;
+    let curSec = 0;
+    try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
+    if (!Number.isFinite(curSec) || curSec < 0) return;
+
+    if (vodLastSeekSec >= 0 && Math.abs(curSec - vodLastSeekSec) > 3) {
+      vodCommentIndex = vodComments.findIndex((c) => c.offsetSec >= curSec);
+      if (vodCommentIndex < 0) vodCommentIndex = vodComments.length;
+      clearAllDanmaku();
+    }
+    vodLastSeekSec = curSec;
+
+    while (vodCommentIndex < vodComments.length && vodComments[vodCommentIndex].offsetSec <= curSec) {
+      const c = vodComments[vodCommentIndex++];
+      if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
+      appendVodChatMessage(c);
+      if (isLandscape && settings.enabled) {
+        spawnDanmaku(c.text, [], { username: c.username, color: c.color });
+      }
+    }
+  }, 400);
+}

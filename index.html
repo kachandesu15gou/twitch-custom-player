@@ -37,6 +37,11 @@
           <h2 class="section-heading">ライブ配信中</h2>
           <div id="following-live-list" class="stream-list"></div>
           <p id="following-empty-msg" class="empty-note" hidden>現在ライブ配信中のフォローチャンネルはありません。</p>
+
+          <div id="following-all-wrap" class="following-all-wrap" hidden>
+            <h2 class="section-heading">フォロー中のチャンネル</h2>
+            <div id="following-all-list" class="following-avatar-list"></div>
+          </div>
         </div>
 
         <div id="home-live-panel" hidden>
@@ -166,6 +171,10 @@
             チャンネルを読み込むと、ここにチャットが表示されます。
           </div>
           <iframe id="twitch-chat" class="chat-frame" title="Twitch Chat"></iframe>
+          <div id="vod-chat-panel" class="vod-chat-panel" hidden>
+            <div id="vod-chat-status" class="vod-chat-status">アーカイブチャットを準備中...</div>
+            <div id="vod-chat-messages" class="vod-chat-messages"></div>
+          </div>
         </section>
       </main>
 
