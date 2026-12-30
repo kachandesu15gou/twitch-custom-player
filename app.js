@@ -328,7 +328,6 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
-/* 横画面モード時のみ「弾」「⋯」を表示＆タップで表示／非表示トグル＋自動収納 */
 function syncAddonVisibility() {
   playerContainer.classList.toggle("is-landscape", isLandscape);
   nativeAddonBar.hidden = !isLandscape;
@@ -434,17 +433,12 @@ function createTwitchPlayerInstance(channel) {
     }
     refreshQualitySummary();
     updateStatsOverlay();
-    showOverlayControls(isLandscape);
+    syncAddonVisibility();
     setStatus(`「${currentChannel}」再生準備OK`);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
     playerReady = true;
-    showOverlayControls(isLandscape);
-  });
-
-  twitchPlayer.addEventListener(window.Twitch.Player.PAUSE, () => {
-    showOverlayControls(false);
   });
 
   twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => {
@@ -497,14 +491,13 @@ async function loadChannel(rawChannel) {
     createTwitchPlayerInstance(channel);
   }
 
-  showOverlayControls(isLandscape);
+  syncAddonVisibility();
 
   if (isLandscape && settings.enabled) {
     connectIRC(channel);
   }
 }
 
-/* 画質取得・反映 */
 function getQualityLabel(q) {
   if (!q) return "自動";
   if (typeof q === "string") return q === "auto" ? "自動" : q;
@@ -569,7 +562,6 @@ function renderQualityList() {
   }
 }
 
-/* 7TV / BTTV / FFZ 外部スタンプ読み込み */
 async function loadThirdPartyEmotes(roomId) {
   if (!roomId || thirdPartyLoadedRoomId === roomId) return;
   thirdPartyLoadedRoomId = roomId;
@@ -940,23 +932,6 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-/* iframe にフォーカスが移った瞬間を「画面タップ」とみなしてトグル */
-window.addEventListener("blur", () => {
-  if (!isLandscape || !settingsModal.hidden) return;
-  setTimeout(() => {
-    const active = document.activeElement;
-    if (active && active.tagName === "IFRAME" && playerBox.contains(active)) {
-      toggleOverlayControls();
-      // 次のタップも検知できるようにフォーカスを少し後に親側へ戻す
-      setTimeout(() => {
-        try {
-          window.focus();
-        } catch {}
-      }, 200);
-    }
-  }, 50);
-});
-
 function isEditableTarget(target) {
   return Boolean(target && target.closest("input, textarea"));
 }
@@ -980,14 +955,13 @@ document.addEventListener("touchstart", (e) => {
   }
 }, { passive: true });
 
-/* 余白・オーバーレイ領域タップで表示／非表示トグル */
+/* 余白（黒帯・オーバーレイ外枠）タップのみで独自スイッチを表示／非表示トグル */
 landscapeOverlay.addEventListener("click", (e) => {
   if (!isLandscape) return;
-  if (e.target.closest("#hud-fullscreen-btn, #native-addon-bar, #settings-modal")) return;
+  if (e.target.closest("#right-control-stack, #settings-modal, #player-container")) return;
   toggleOverlayControls();
 });
 
-/* イベント登録 */
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   loadChannel(input.value);

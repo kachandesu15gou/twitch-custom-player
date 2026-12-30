@@ -182,23 +182,33 @@ button {
   background: rgba(255, 255, 255, 0.28);
 }
 
-/* 通常時（縦画面）：右上。横画面時は「ライブ配信」バッジの下へ下げて被り防止 */
-.hud-fullscreen-btn {
+/* 右端の縦積みコントロール群 */
+.right-control-stack {
   position: absolute;
   top: 10px;
   right: 10px;
   z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+/* 横画面時は「ライブ配信」バッジの下へ下げて被り防止 */
+.player-container.is-landscape .right-control-stack {
+  top: 56px;
+  right: 14px;
+}
+
+.hud-fullscreen-btn {
   width: 38px;
   height: 38px;
   border-radius: 50%;
   font-size: 1rem;
   font-weight: 700;
   opacity: 1;
-}
-
-.player-container.is-landscape .hud-fullscreen-btn {
-  top: 56px;
-  right: 14px;
+  pointer-events: auto;
 }
 
 .hud-fullscreen-btn.is-hidden {
@@ -206,14 +216,10 @@ button {
   pointer-events: none;
 }
 
-/* 横画面モード時のみ表示する「弾」「⋯」：Twitch公式の⚙/⛶/ロゴと被らない左隣 */
+/* 横画面モード時のみ全画面切替ボタンの下に縦並びで表示する「⋯」「弾」 */
 .native-addon-bar {
-  position: absolute;
-  right: 148px;
-  bottom: 10px;
-  z-index: 40;
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
   align-items: center;
   gap: 8px;
   pointer-events: auto;
@@ -228,15 +234,15 @@ button {
 
 .native-addon-bar.is-hidden {
   opacity: 0;
-  transform: translateY(4px);
+  transform: translateY(-4px);
   pointer-events: none;
 }
 
 .addon-btn {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 700;
 }
 
