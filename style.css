@@ -652,6 +652,124 @@ button {
 .stats-overlay.is-no-blur { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .stats-overlay[hidden] { display: none !important; }
 
+/* ===== 配信開始通知トースト（写真の赤枠位置：右上） ===== */
+.live-toast-container {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 180;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(320px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+.player-container.is-landscape .live-toast-container {
+  top: 12px;
+  right: 14px;
+}
+
+.live-toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 220px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(24, 24, 30, 0.88);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(191, 148, 255, 0.48);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(-10px) scale(0.97);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.live-toast.is-show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.live-toast.is-hide {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.97);
+}
+
+.live-toast-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--accent);
+  border: 1.5px solid #eb0400;
+}
+
+.live-toast-avatar-fallback {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1.5px solid #eb0400;
+}
+
+.live-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.live-toast-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #ff6b6b;
+}
+
+.live-toast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #eb0400;
+  flex-shrink: 0;
+}
+
+.live-toast-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-toast-title {
+  font-size: 0.7rem;
+  color: #d4d4da;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .pairing-banner,
 .pairing-notice,
 [class*="pairing"],
@@ -788,7 +906,7 @@ button {
   align-items: flex-start;
   gap: 10px;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-y;
 }
 
 .switcher-item-btn.is-current {

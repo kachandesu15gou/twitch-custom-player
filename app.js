@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.4";
+const APP_VERSION = "v9.4.5";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -71,6 +71,7 @@ const playerBox = document.getElementById("twitch-player");
 const playerPlaceholder = document.getElementById("player-placeholder");
 const danmakuLayer = document.getElementById("danmaku-layer");
 const statsOverlay = document.getElementById("stats-overlay");
+const liveToastContainer = document.getElementById("live-toast-container");
 
 const chatFrame = document.getElementById("twitch-chat");
 const chatPlaceholder = document.getElementById("chat-placeholder");
@@ -206,6 +207,12 @@ let favoriteChannels = [];
 let followingLiveCache = [];
 let switcherOpen = false;
 
+// 配信開始通知ポーリング用
+let knownLiveStreamIds = new Set();
+let livePollInitialized = false;
+let livePollIntervalId = null;
+const LIVE_POLL_INTERVAL_MS = 60000;
+
 const defaultSettings = {
   enabled: true, showUsername: false, timingMode: "length", easing: "linear",
   speed: 7, density: 3, lineHeight: 1.25, size: 24, fontWeight: "700", fontFamily: "system",
@@ -269,6 +276,8 @@ function startTwitchLogin() {
 }
 function logoutTwitch() {
   accessToken = ""; currentUser = null; followingLiveCache = [];
+  knownLiveStreamIds.clear(); livePollInitialized = false;
+  if (livePollIntervalId) { clearInterval(livePollIntervalId); livePollIntervalId = null; }
   safeStorageRemove(TOKEN_STORAGE_KEY); syncAuthUI(); renderHomeData();
 }
 function syncAuthUI() {
@@ -284,6 +293,97 @@ async function twitchApiFetch(path) {
     if (res.status === 401) { logoutTwitch(); return null; }
     return res.ok ? await res.json() : null;
   } catch { return null; }
+}
+
+// ===== 配信開始通知トースト表示 =====
+function showLiveNotificationToast(stream) {
+  if (!liveToastContainer || !stream) return;
+  const login = normalizeChannel(stream.user_login || stream.user_name);
+  if (!login) return;
+
+  const toast = document.createElement("button");
+  toast.type = "button";
+  toast.className = "live-toast";
+
+  if (stream.profile_image_url) {
+    const av = document.createElement("img");
+    av.className = "live-toast-avatar";
+    av.src = stream.profile_image_url;
+    av.alt = "";
+    toast.appendChild(av);
+  } else {
+    const avFallback = document.createElement("div");
+    avFallback.className = "live-toast-avatar-fallback";
+    avFallback.textContent = (stream.user_name || login).slice(0, 1).toUpperCase();
+    toast.appendChild(avFallback);
+  }
+
+  const body = document.createElement("div");
+  body.className = "live-toast-body";
+  const head = document.createElement("div");
+  head.className = "live-toast-head";
+  head.innerHTML = `<span class="live-toast-dot"></span><span>配信開始！</span>`;
+  const nameEl = document.createElement("div");
+  nameEl.className = "live-toast-name";
+  nameEl.textContent = stream.user_name || login;
+  const titleEl = document.createElement("div");
+  titleEl.className = "live-toast-title";
+  titleEl.textContent = stream.title || stream.game_name || "ライブ配信中";
+  body.appendChild(head);
+  body.appendChild(nameEl);
+  body.appendChild(titleEl);
+  toast.appendChild(body);
+
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    toast.classList.remove("is-show");
+    toast.classList.add("is-hide");
+    setTimeout(() => { toast.remove(); }, 280);
+  };
+
+  toast.addEventListener("click", (e) => {
+    e.stopPropagation();
+    dismiss();
+    switchChannelSeamless(login, {
+      displayName: stream.user_name || login,
+      subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`
+    });
+  });
+
+  liveToastContainer.appendChild(toast);
+  // 次フレームでフェードイン
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      toast.classList.add("is-show");
+    });
+  });
+
+  // 7秒後に自動消去
+  setTimeout(dismiss, 7000);
+}
+
+async function checkFollowingLiveUpdates() {
+  if (!accessToken || !isConfiguredClientId()) return;
+  const list = await fetchFollowingLiveStreams({ force: true });
+  const currentIds = new Set(list.map((s) => s.id).filter(Boolean));
+  if (!livePollInitialized) {
+    knownLiveStreamIds = currentIds;
+    livePollInitialized = true;
+    return;
+  }
+  const newlyStarted = list.filter((s) => s.id && !knownLiveStreamIds.has(s.id));
+  knownLiveStreamIds = currentIds;
+  newlyStarted.forEach((s) => showLiveNotificationToast(s));
+}
+
+function startFollowingLivePolling() {
+  if (livePollIntervalId) clearInterval(livePollIntervalId);
+  if (!accessToken || !isConfiguredClientId()) return;
+  livePollIntervalId = setInterval(() => {
+    checkFollowingLiveUpdates();
+  }, LIVE_POLL_INTERVAL_MS);
 }
 
 function createStreamCard(stream) {
@@ -353,6 +453,9 @@ async function renderHomeData() {
   if (!currentUser) { const me = await twitchApiFetch("users"); currentUser = me?.data?.[0] || null; }
   if (currentUser?.id) {
     const list = await fetchFollowingLiveStreams({ force: true });
+    knownLiveStreamIds = new Set(list.map((s) => s.id).filter(Boolean));
+    livePollInitialized = true;
+    startFollowingLivePolling();
     followingEmptyMsg.hidden = list.length > 0; followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
     list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
   }
@@ -629,18 +732,46 @@ async function renderFollowingSwitcher({ force = false } = {}) {
 
     btn.appendChild(thumbWrap); btn.appendChild(meta);
 
+    // スクロール中の誤タップ／誤クリックを防止
+    let pointerStartX = 0;
+    let pointerStartY = 0;
+    let isPointerMoved = false;
     let switchedOnce = false;
+    const MOVE_THRESHOLD = 10;
+
+    btn.addEventListener("pointerdown", (e) => {
+      pointerStartX = e.clientX;
+      pointerStartY = e.clientY;
+      isPointerMoved = false;
+    });
+
+    btn.addEventListener("pointermove", (e) => {
+      if (isPointerMoved) return;
+      const dx = Math.abs(e.clientX - pointerStartX);
+      const dy = Math.abs(e.clientY - pointerStartY);
+      if (dx > MOVE_THRESHOLD || dy > MOVE_THRESHOLD) {
+        isPointerMoved = true;
+      }
+    });
+
+    btn.addEventListener("pointercancel", () => {
+      isPointerMoved = true;
+    });
+
     const handleSelect = (e) => {
-      if (switchedOnce) return;
+      e.stopPropagation();
+      if (isPointerMoved || switchedOnce) {
+        isPointerMoved = false;
+        return;
+      }
       switchedOnce = true;
       setTimeout(() => { switchedOnce = false; }, 450);
-      e.stopPropagation();
       switchChannelSeamless(login, {
         displayName: s.user_name || login,
         subText: s.isFallback ? "Twitch Custom Player" : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
       });
     };
-    btn.addEventListener("pointerup", handleSelect);
+
     btn.addEventListener("click", handleSelect);
     followingSwitcherList.appendChild(btn);
   }
