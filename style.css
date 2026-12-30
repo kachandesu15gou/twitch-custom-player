@@ -33,18 +33,21 @@ textarea {
 html,
 body {
   width: 100%;
-  height: 100%;
+  height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  overflow-x: hidden;
+  overflow: hidden;
+  overscroll-behavior: none;
   touch-action: manipulation;
 }
 
 .app {
-  min-height: 100dvh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
 }
 
 button {
@@ -82,16 +85,24 @@ button {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+  padding-bottom: calc(58px + env(safe-area-inset-bottom));
   background: var(--bg);
+  overflow: hidden;
+  position: relative;
 }
 
 .home-header {
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
   background: var(--bg);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transform: translateZ(0);
 }
 
 
@@ -129,8 +140,14 @@ button {
 }
 
 .browse-header {
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
   padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
   background: var(--bg);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transform: translateZ(0);
 }
 
 .search-bar {
@@ -166,12 +183,18 @@ button {
 }
 
 .subtabs {
+  position: relative;
+  z-index: 25;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 20px;
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transform: translateZ(0);
 }
 
 .subtab-btn {
@@ -200,10 +223,15 @@ button {
 }
 
 .page-scroll {
+  position: relative;
+  z-index: 1;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   padding: 14px;
+  background: var(--bg);
 }
 
 .section-heading {
