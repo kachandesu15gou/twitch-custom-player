@@ -133,6 +133,37 @@ button {
   display: none;
 }
 
+/* 画面上部：リアルタイム情報オーバーレイ */
+.glass-pill {
+  background: rgba(18, 18, 22, 0.56);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.stats-overlay {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  max-width: calc(100% - 20px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.stats-overlay[hidden] {
+  display: none;
+}
+
 /* iPhone クリアガラス風ボタンスタイル */
 .glass-btn {
   background: rgba(255, 255, 255, 0.16);
@@ -185,16 +216,6 @@ button {
 
 .hud-center-btn:active {
   transform: translate(-50%, -50%) scale(0.94);
-}
-
-.hud-mute-btn {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  font-size: 1.05rem;
 }
 
 .hud-right-stack {
@@ -460,6 +481,13 @@ button {
   color: rgba(255, 255, 255, 0.72);
   font-size: 0.85rem;
   font-weight: 500;
+}
+
+.stats-group-label {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.62);
 }
 
 .quality-list {

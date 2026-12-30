@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v4.0</div>
+      <div class="brand">TCP v4.1</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -31,23 +31,21 @@
           チャンネル名を入力して「再生」を押してください。
         </div>
 
-        <!-- Twitchプレイヤー本体＋自作クリアガラスHUDをひとまとめにしたコンテナ -->
+        <!-- Twitchプレイヤー本体＋情報オーバーレイ＋弾幕＋自作クリアガラスHUD -->
         <div id="player-container" class="player-container">
           <div id="twitch-player" class="player-box"></div>
 
-          <!-- 弾幕レイヤー（プレイヤーの上に重ねる） -->
+          <!-- 画面上部：リアルタイム情報オーバーレイ -->
+          <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
+
+          <!-- 弾幕レイヤー -->
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 自作クリアガラスHUDオーバーレイ -->
+          <!-- 自作クリアガラスHUDオーバーレイ（ミュートボタン無し・常に音あり優先） -->
           <div id="custom-hud" class="custom-hud" aria-label="プレイヤー操作">
             <!-- 中央：再生 / 一時停止 -->
             <button id="hud-play-btn" type="button" class="glass-btn hud-center-btn" aria-label="再生・停止">
               <span id="hud-play-icon">❚❚</span>
-            </button>
-
-            <!-- 左下：ミュート切替 -->
-            <button id="hud-mute-btn" type="button" class="glass-btn hud-mute-btn" aria-label="音声・ミュート">
-              <span id="hud-mute-icon">🔇</span>
             </button>
 
             <!-- 右下：全画面＋その上に歯車（設定）＋その上に弾（弾幕ON/OFF） -->
@@ -107,6 +105,11 @@
           <span class="menu-row-value"><span id="summary-quality">自動</span> ›</span>
         </button>
 
+        <button id="nav-stats-btn" type="button" class="menu-row-btn">
+          <span>情報オーバーレイ</span>
+          <span class="menu-row-value"><span id="summary-stats">OFF</span> ›</span>
+        </button>
+
         <button id="nav-danmaku-btn" type="button" class="menu-row-btn">
           <span>弾幕設定</span>
           <span class="menu-row-value"><span id="summary-danmaku">ON</span> ›</span>
@@ -118,7 +121,7 @@
         </button>
 
         <p class="setting-note">
-          ※「元のTwitch操作」をONにすると、動画の下にあるTwitch公式ボタンをそのまま触れます。右上の「自作UIに戻す」でいつでも解除できます。
+          ※初期状態から常に音あり（<code>muted: false</code>）で起動します。もし音が出ない場合は、再生ボタンをタップするか「元のTwitch操作」で一度解除してください。
         </p>
       </div>
 
@@ -128,6 +131,68 @@
         <p class="setting-note">
           ※配信側やiOS Safariの仕様により「自動」しか表示されない場合があります。
         </p>
+      </div>
+
+      <!-- 情報オーバーレイ階層 -->
+      <div id="settings-view-stats" class="settings-view" hidden>
+        <div class="setting-body">
+          <div class="setting-row-inline">
+            <label for="stat-enabled">情報オーバーレイを表示する</label>
+            <input id="stat-enabled" type="checkbox" />
+          </div>
+
+          <div class="stats-group-label">Twitch API 情報</div>
+          <div class="setting-row-inline">
+            <label for="stat-quality">現在の画質</label>
+            <input id="stat-quality" type="checkbox" checked />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-fps">フレームレート（FPS）</label>
+            <input id="stat-fps" type="checkbox" checked />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-latency">遅延（秒）</label>
+            <input id="stat-latency" type="checkbox" checked />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-buffer">バッファサイズ（秒）</label>
+            <input id="stat-buffer" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-skipped">スキップフレーム数</label>
+            <input id="stat-skipped" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-bitrate">再生レート（bps）</label>
+            <input id="stat-bitrate" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-resolution">解像度</label>
+            <input id="stat-resolution" type="checkbox" />
+          </div>
+
+          <div class="stats-group-label">アプリ情報</div>
+          <div class="setting-row-inline">
+            <label for="stat-channel">チャンネル名</label>
+            <input id="stat-channel" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-danmaku">弾幕状態（ON/OFF）</label>
+            <input id="stat-danmaku" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-irc">IRC接続状態</label>
+            <input id="stat-irc" type="checkbox" />
+          </div>
+          <div class="setting-row-inline">
+            <label for="stat-clock">現在時刻</label>
+            <input id="stat-clock" type="checkbox" />
+          </div>
+
+          <p class="setting-note">
+            ※iOS Safariの埋め込み環境では取得できない項目が <code>--</code> 表示になることがあります。
+          </p>
+        </div>
       </div>
 
       <!-- 弾幕設定階層 -->
