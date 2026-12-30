@@ -1071,6 +1071,12 @@ button {
   background: #000;
   overflow: hidden;
   margin: 0;
+  /* 疑似横画面で左の黒帯（ノッチ側）が広く右が狭くなるのを補正して均等寄りにする */
+  transform: translateX(-24px);
+}
+
+.landscape-overlay.is-os-landscape .landscape-player-slot {
+  transform: none;
 }
 
 .danmaku-layer { position: absolute; inset: 0; z-index: 20; pointer-events: none; overflow: hidden; }
