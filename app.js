@@ -1,6 +1,6 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
 const STORAGE_KEY = "tcp_danmaku_settings_v2";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v1";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v2";
 
 const form = document.getElementById("channel-form");
 const input = document.getElementById("channel-input");
@@ -12,6 +12,7 @@ const playerBox = document.getElementById("twitch-player");
 const playerPlaceholder = document.getElementById("player-placeholder");
 const danmakuLayer = document.getElementById("danmaku-layer");
 const statsOverlay = document.getElementById("stats-overlay");
+const audioUnlockBtn = document.getElementById("audio-unlock-btn");
 
 const chatFrame = document.getElementById("twitch-chat");
 const chatPlaceholder = document.getElementById("chat-placeholder");
@@ -73,6 +74,7 @@ const valMaxChars = document.getElementById("val-max-chars");
 /* 情報オーバーレイ設定フォーム */
 const statInputs = {
   enabled: document.getElementById("stat-enabled"),
+  hideNa: document.getElementById("stat-hide-na"),
   quality: document.getElementById("stat-quality"),
   fps: document.getElementById("stat-fps"),
   latency: document.getElementById("stat-latency"),
@@ -98,6 +100,12 @@ let ircConnected = false;
 let laneIndex = 0;
 let isPausedState = false;
 let statsIntervalId = null;
+let unmuteRetryTimers = [];
+let audioUnlockedByUser = false;
+
+/* 直近の正常値キャッシュ（異常値・未取得時の表示崩れ防止） */
+let lastValidFps = null;
+let lastValidLatency = null;
 
 /* 外部スタンプ辞書（name -> url） */
 let thirdPartyEmotes = new Map();
@@ -116,6 +124,7 @@ const defaultSettings = {
 
 const defaultStatsSettings = {
   enabled: false,
+  hideNa: true,
   quality: true,
   fps: true,
   latency: true,
@@ -145,7 +154,11 @@ function loadSettings() {
 function loadStatsSettings() {
   try {
     const raw = localStorage.getItem(STATS_STORAGE_KEY);
-    if (!raw) return { ...defaultStatsSettings };
+    if (!raw) {
+      const legacy = localStorage.getItem("tcp_stats_overlay_v1");
+      if (legacy) return { ...defaultStatsSettings, ...JSON.parse(legacy) };
+      return { ...defaultStatsSettings };
+    }
     return { ...defaultStatsSettings, ...JSON.parse(raw) };
   } catch {
     return { ...defaultStatsSettings };
@@ -225,7 +238,7 @@ function normalizeChannel(raw) {
     .replace(/[/?#].*$/, "");
 }
 
-/* リアルタイム情報オーバーレイ更新 */
+/* リアルタイム情報オーバーレイ更新（異常値サニタイズ＋--非表示対応） */
 function updateStatsOverlay() {
   if (!statsSettings.enabled) {
     statsOverlay.hidden = true;
@@ -248,56 +261,66 @@ function updateStatsOverlay() {
   }
 
   const items = [];
-  if (statsSettings.channel) {
-    items.push(currentChannel || "--");
-  }
-  if (statsSettings.quality) {
-    items.push(quality === "auto" ? "自動" : quality);
-  }
+  const pushStat = (enabled, value) => {
+    if (!enabled) return;
+    const isNa = value === "--" || value === null || value === undefined || value === "";
+    if (isNa && statsSettings.hideNa) return;
+    items.push(isNa ? "--" : value);
+  };
+
+  pushStat(statsSettings.channel, currentChannel || "--");
+  pushStat(statsSettings.quality, quality === "auto" ? "自動" : quality);
+
   if (statsSettings.fps) {
-    const fps = typeof stats.fps === "number" && stats.fps > 0 ? Math.round(stats.fps) : "--";
-    items.push(`${fps}fps`);
+    const rawFps = Number(stats.fps);
+    if (Number.isFinite(rawFps) && rawFps > 0 && rawFps <= 240) {
+      lastValidFps = Math.round(rawFps);
+    }
+    pushStat(true, lastValidFps !== null ? `${lastValidFps}fps` : "--");
   }
+
   if (statsSettings.latency) {
-    const lat =
-      typeof stats.hlsLatencyBroadcaster === "number" && stats.hlsLatencyBroadcaster >= 0
-        ? `${stats.hlsLatencyBroadcaster.toFixed(1)}s`
-        : "--";
-    items.push(`遅延:${lat}`);
+    // Twitch APIのhlsLatencyBroadcasterが異常値（epoch秒や120秒超）を返すケースを除外
+    const rawLat = Number(stats.hlsLatencyBroadcaster);
+    if (Number.isFinite(rawLat) && rawLat >= 0 && rawLat <= 120) {
+      lastValidLatency = rawLat.toFixed(1);
+    }
+    const latText = lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--";
+    pushStat(true, latText);
   }
+
   if (statsSettings.buffer) {
-    const buf =
-      typeof stats.bufferSize === "number" && stats.bufferSize >= 0
-        ? `${stats.bufferSize.toFixed(1)}s`
-        : "--";
-    items.push(`buf:${buf}`);
+    const rawBuf = Number(stats.bufferSize);
+    const bufText = Number.isFinite(rawBuf) && rawBuf >= 0 && rawBuf <= 120 ? `buf:${rawBuf.toFixed(1)}s` : "--";
+    pushStat(true, bufText);
   }
+
   if (statsSettings.skipped) {
-    const skip = typeof stats.skippedFrames === "number" ? stats.skippedFrames : "--";
-    items.push(`drop:${skip}`);
+    const rawSkip = Number(stats.skippedFrames);
+    const skipText = Number.isFinite(rawSkip) && rawSkip >= 0 ? `drop:${Math.round(rawSkip)}` : "--";
+    pushStat(true, skipText);
   }
+
   if (statsSettings.bitrate) {
-    const br =
-      typeof stats.playbackRate === "number" && stats.playbackRate > 0
-        ? `${Math.round(stats.playbackRate)}bps`
-        : "--";
-    items.push(br);
+    const rawBr = Number(stats.playbackRate);
+    const brText = Number.isFinite(rawBr) && rawBr > 0 ? `${Math.round(rawBr)}bps` : "--";
+    pushStat(true, brText);
   }
+
   if (statsSettings.resolution) {
-    items.push(stats.videoResolution || "--");
+    const res = typeof stats.videoResolution === "string" && stats.videoResolution.includes("x") ? stats.videoResolution : "--";
+    pushStat(true, res);
   }
-  if (statsSettings.danmaku) {
-    items.push(`弾幕:${settings.enabled ? "ON" : "OFF"}`);
-  }
-  if (statsSettings.irc) {
-    items.push(`IRC:${ircConnected ? "接続" : "切断"}`);
-  }
+
+  pushStat(statsSettings.danmaku, `弾幕:${settings.enabled ? "ON" : "OFF"}`);
+  pushStat(statsSettings.irc, `IRC:${ircConnected ? "接続" : "切断"}`);
+
   if (statsSettings.clock) {
     const now = new Date();
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
     const ss = String(now.getSeconds()).padStart(2, "0");
-    items.push(`${hh}:${mm}:${ss}`);
+    pushStat(true, `${hh}:${mm}:${ss}`);
   }
 
   if (items.length === 0) {
@@ -348,9 +371,11 @@ function setNativeUiMode(enabled) {
   restoreCustomUiBtn.hidden = !enabled;
   summaryNativeUi.textContent = enabled ? "ON" : "OFF";
   if (enabled) {
+    audioUnlockBtn.hidden = true;
     clearTimeout(hudAutoHideTimer);
-    setStatus("元のTwitch UIモード（右上の「自作UIに戻す」で解除）");
+    setStatus("元のTwitch UIモード（音声アイコン等を触った後「自作UIに戻す」で解除）");
   } else {
+    ensureUnmuted(true);
     showHud(true);
     setStatus("自作UIモードに戻しました");
   }
@@ -368,9 +393,27 @@ function syncPlayerStateIcons() {
   hudPlayIcon.textContent = isPausedState ? "▶" : "❚❚";
 }
 
-/* 音あり強制ヘルパー */
-function ensureUnmuted() {
+/* 音あり強制＆iOSブロック検知 */
+function clearUnmuteRetries() {
+  for (const t of unmuteRetryTimers) clearTimeout(t);
+  unmuteRetryTimers = [];
+}
+
+function isPlayerMuted() {
+  if (!twitchPlayer) return true;
+  try {
+    if (typeof twitchPlayer.getMuted === "function") {
+      return Boolean(twitchPlayer.getMuted());
+    }
+  } catch {}
+  return false;
+}
+
+function ensureUnmuted(fromUserGesture = false) {
   if (!twitchPlayer) return;
+  if (fromUserGesture) {
+    audioUnlockedByUser = true;
+  }
   try {
     if (typeof twitchPlayer.setMuted === "function") {
       twitchPlayer.setMuted(false);
@@ -379,10 +422,30 @@ function ensureUnmuted() {
       twitchPlayer.setVolume(1);
     }
   } catch {}
+
+  if (fromUserGesture) {
+    clearUnmuteRetries();
+    const delays = [150, 500, 1200, 2500];
+    for (const d of delays) {
+      const id = setTimeout(() => {
+        if (!twitchPlayer) return;
+        try {
+          if (typeof twitchPlayer.setMuted === "function") twitchPlayer.setMuted(false);
+          if (typeof twitchPlayer.setVolume === "function") twitchPlayer.setVolume(1);
+        } catch {}
+        audioUnlockBtn.hidden = !isPlayerMuted();
+      }, d);
+      unmuteRetryTimers.push(id);
+    }
+  }
+
+  setTimeout(() => {
+    audioUnlockBtn.hidden = !isPlayerMuted();
+  }, 300);
 }
 
-/* チャンネル読み込み（常に muted: false で起動） */
-function loadChannel(rawChannel) {
+/* チャンネル読み込み */
+function loadChannel(rawChannel, fromUserGesture = false) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) {
     setStatus("チャンネル名を入力してください。");
@@ -393,6 +456,8 @@ function loadChannel(rawChannel) {
     currentRoomId = "";
     thirdPartyLoadedRoomId = "";
     thirdPartyEmotes = new Map();
+    lastValidFps = null;
+    lastValidLatency = null;
   }
 
   currentChannel = channel;
@@ -411,8 +476,10 @@ function loadChannel(rawChannel) {
 
   if (twitchPlayer && typeof twitchPlayer.setChannel === "function") {
     twitchPlayer.setChannel(channel);
-    ensureUnmuted();
-    twitchPlayer.play();
+    ensureUnmuted(fromUserGesture);
+    try {
+      twitchPlayer.play();
+    } catch {}
     isPausedState = false;
     syncPlayerStateIcons();
     setStatus(`「${channel}」へ切り替えました。`);
@@ -428,19 +495,19 @@ function loadChannel(rawChannel) {
     });
 
     twitchPlayer.addEventListener(Twitch.Player.READY, () => {
-      ensureUnmuted();
+      ensureUnmuted(audioUnlockedByUser || fromUserGesture);
       try {
         twitchPlayer.play();
       } catch {}
       syncPlayerStateIcons();
       refreshQualitySummary();
       updateStatsOverlay();
-      setStatus(`「${channel}」再生準備OK（音あり優先）`);
+      setStatus(`「${channel}」再生準備OK`);
     });
 
     twitchPlayer.addEventListener(Twitch.Player.PLAY, () => {
       isPausedState = false;
-      ensureUnmuted();
+      ensureUnmuted(audioUnlockedByUser);
       syncPlayerStateIcons();
     });
 
@@ -767,7 +834,8 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 
   ws.addEventListener("message", (event) => {
-    const lines = String(event.data).split("\r\n");
+    const lines = String(event.data).split("
+");
     for (const line of lines) {
       if (!line) continue;
       if (line.startsWith("PING ")) {
@@ -909,7 +977,16 @@ document.addEventListener("contextmenu", (e) => {
 /* イベント登録 */
 form.addEventListener("submit", (e) => {
   e.preventDefault();
-  loadChannel(input.value);
+  loadChannel(input.value, true);
+});
+
+audioUnlockBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  ensureUnmuted(true);
+  try {
+    twitchPlayer?.play?.();
+  } catch {}
+  setStatus("音声アンロックを試行しました");
 });
 
 /* HUD背景タップで表示/非表示 */
@@ -922,11 +999,11 @@ customHud.addEventListener("click", (e) => {
 hudPlayBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   if (!twitchPlayer) {
-    loadChannel(input.value);
+    loadChannel(input.value, true);
     return;
   }
   try {
-    ensureUnmuted();
+    ensureUnmuted(true);
     if (isPausedState) {
       twitchPlayer.play();
       isPausedState = false;

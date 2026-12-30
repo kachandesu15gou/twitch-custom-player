@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v4.1</div>
+      <div class="brand">TCP v5.0</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -38,17 +38,22 @@
           <!-- 画面上部：リアルタイム情報オーバーレイ -->
           <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
 
+          <!-- 音声ロック解除バナー（iOS自動再生ブロック時のみ表示） -->
+          <button id="audio-unlock-btn" type="button" class="glass-btn audio-unlock-btn" hidden>
+            🔇 音ありにする（タップ）
+          </button>
+
           <!-- 弾幕レイヤー -->
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 自作クリアガラスHUDオーバーレイ（ミュートボタン無し・常に音あり優先） -->
+          <!-- 自作クリアガラスHUDオーバーレイ -->
           <div id="custom-hud" class="custom-hud" aria-label="プレイヤー操作">
             <!-- 中央：再生 / 一時停止 -->
             <button id="hud-play-btn" type="button" class="glass-btn hud-center-btn" aria-label="再生・停止">
               <span id="hud-play-icon">❚❚</span>
             </button>
 
-            <!-- 右下：全画面＋その上に歯車（設定）＋その上に弾（弾幕ON/OFF） -->
+            <!-- 右下：弾幕 / 設定 / 全画面 -->
             <div class="hud-right-stack">
               <button id="hud-danmaku-btn" type="button" class="glass-btn hud-stack-btn is-active" aria-label="弾幕ON/OFF">
                 弾
@@ -87,7 +92,7 @@
     </div>
   </div>
 
-  <!-- 階層付き 設定モーダル（iPhoneクリアガラス風） -->
+  <!-- 階層付き 設定モーダル -->
   <div id="settings-modal" class="settings-modal" hidden>
     <div class="settings-card glass-panel">
       <div class="settings-header">
@@ -121,7 +126,7 @@
         </button>
 
         <p class="setting-note">
-          ※初期状態から常に音あり（<code>muted: false</code>）で起動します。もし音が出ない場合は、再生ボタンをタップするか「元のTwitch操作」で一度解除してください。
+          ※iOS Safariの自動再生制限で音あり起動がブロックされた場合、画面の「音ありにする」ボタンか「元のTwitch操作」で1回解除すると以降も維持されやすくなります。
         </p>
       </div>
 
@@ -139,6 +144,11 @@
           <div class="setting-row-inline">
             <label for="stat-enabled">情報オーバーレイを表示する</label>
             <input id="stat-enabled" type="checkbox" />
+          </div>
+
+          <div class="setting-row-inline">
+            <label for="stat-hide-na">取得できない項目（--）を隠す</label>
+            <input id="stat-hide-na" type="checkbox" checked />
           </div>
 
           <div class="stats-group-label">Twitch API 情報</div>
@@ -190,7 +200,7 @@
           </div>
 
           <p class="setting-note">
-            ※iOS Safariの埋め込み環境では取得できない項目が <code>--</code> 表示になることがあります。
+            ※遅延は異常値（120秒超・負値）を自動除外し、FPSは直近の正常値のみ表示します。
           </p>
         </div>
       </div>

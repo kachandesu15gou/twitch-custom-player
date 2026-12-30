@@ -129,13 +129,14 @@ button {
   pointer-events: auto;
 }
 
-.player-container.is-native-ui .custom-hud {
+.player-container.is-native-ui .custom-hud,
+.player-container.is-native-ui .audio-unlock-btn {
   display: none;
 }
 
 /* 画面上部：リアルタイム情報オーバーレイ */
 .glass-pill {
-  background: rgba(18, 18, 22, 0.56);
+  background: rgba(18, 18, 22, 0.62);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
   backdrop-filter: blur(14px) saturate(150%);
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -161,6 +162,26 @@ button {
 }
 
 .stats-overlay[hidden] {
+  display: none;
+}
+
+/* 音声ロック解除バナー */
+.audio-unlock-btn {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 42;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(145, 71, 255, 0.78);
+  border-color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+}
+
+.audio-unlock-btn[hidden] {
   display: none;
 }
 
