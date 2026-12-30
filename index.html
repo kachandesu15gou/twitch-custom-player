@@ -8,71 +8,168 @@
 </head>
 <body>
   <div id="app" class="app">
-    <header class="topbar">
-      <div class="brand">TCP v5.8</div>
-      <form id="channel-form" class="channel-form">
-        <input
-          id="channel-input"
-          type="text"
-          value="batora324"
-          placeholder="チャンネル名を入力"
-          autocomplete="off"
-          autocapitalize="none"
-          required
-        />
-        <button type="submit">再生</button>
-      </form>
-      <button id="open-settings-btn" type="button" class="ghost-btn">設定</button>
-    </header>
+    <!-- ========== ホーム画面 ========== -->
+    <section id="view-home" class="page-view">
+      <header class="home-header">
+        <div class="brand-logo">twitch</div>
+        <div class="home-header-actions">
+          <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
+          <button id="logout-btn" type="button" class="ghost-btn small-btn" hidden>ログアウト</button>
+        </div>
+      </header>
 
-    <main class="main-layout">
-      <section class="player-wrap">
-        <div id="player-placeholder" class="placeholder">
-          チャンネル名を入力して「再生」を押してください。
+      <div class="subtabs">
+        <button id="home-tab-following" type="button" class="subtab-btn is-active">フォロー中</button>
+        <button id="home-tab-live" type="button" class="subtab-btn">ライブ</button>
+      </div>
+
+      <div id="home-content" class="page-scroll">
+        <div id="home-login-prompt" class="empty-card" hidden>
+          <p class="empty-title">Twitchにログインするとフォロー中の配信が見られます</p>
+          <p class="empty-desc">下の「ライブ」タブや「探す」はログインなしでも使えます。</p>
+          <button id="login-prompt-btn" type="button" class="twitch-btn">Twitchでログイン</button>
         </div>
 
-        <div id="player-container" class="player-container">
-          <div id="twitch-player" class="player-box"></div>
+        <div id="home-following-panel">
+          <h2 class="section-heading">ライブ配信中</h2>
+          <div id="following-live-list" class="stream-list"></div>
+          <p id="following-empty-msg" class="empty-note" hidden>現在ライブ配信中のフォローチャンネルはありません。</p>
+        </div>
 
-          <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
+        <div id="home-live-panel" hidden>
+          <h2 class="section-heading">おすすめライブ配信</h2>
+          <div id="live-streams-list" class="stream-list"></div>
+          <p id="live-empty-msg" class="empty-note" hidden>ライブ配信を取得できませんでした。</p>
+        </div>
+      </div>
+    </section>
 
-          <div id="danmaku-layer" class="danmaku-layer"></div>
+    <!-- ========== 探す画面 ========== -->
+    <section id="view-browse" class="page-view" hidden>
+      <header class="browse-header">
+        <form id="browse-search-form" class="search-bar">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input
+            id="browse-search-input"
+            type="text"
+            placeholder="チャンネル名やキーワードで検索"
+            autocomplete="off"
+            autocapitalize="none"
+          />
+          <button id="browse-search-clear" type="button" class="search-clear-btn" hidden>✕</button>
+        </form>
+      </header>
 
-          <!-- 右端の縦積みコントロール群：一番上に全画面切替(⛶)、その下に三点リーダ(⋯)、弾幕(弾) -->
-          <div id="right-control-stack" class="right-control-stack">
-            <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
-              ⛶
-            </button>
+      <div class="subtabs">
+        <button id="browse-tab-categories" type="button" class="subtab-btn is-active">カテゴリー</button>
+        <button id="browse-tab-channels" type="button" class="subtab-btn">ライブ配信中のチャンネル</button>
+      </div>
 
-            <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
-              <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
-                ⋯
-              </button>
-              <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
-                弾
-              </button>
-            </div>
+      <div class="page-scroll">
+        <div id="browse-search-results-wrap" hidden>
+          <h2 class="section-heading">検索結果</h2>
+          <div id="browse-search-list" class="stream-list"></div>
+          <p id="browse-search-empty" class="empty-note" hidden>該当するチャンネルが見つかりませんでした。</p>
+        </div>
+
+        <div id="browse-categories-panel">
+          <div id="categories-grid" class="categories-grid"></div>
+          <p id="categories-empty-msg" class="empty-note" hidden>カテゴリーを取得できませんでした。</p>
+        </div>
+
+        <div id="browse-channels-panel" hidden>
+          <div id="browse-channels-list" class="stream-list"></div>
+          <p id="browse-channels-empty-msg" class="empty-note" hidden>ライブ配信を取得できませんでした。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== プレイヤー画面（3枚目ベース） ========== -->
+    <section id="view-player" class="player-view" hidden>
+      <header class="player-topbar">
+        <button id="back-to-home-btn" type="button" class="icon-btn" aria-label="戻る">‹</button>
+        <div class="player-channel-meta">
+          <div id="player-channel-avatar" class="channel-avatar-fallback">T</div>
+          <div class="player-channel-texts">
+            <div id="player-channel-name" class="player-channel-name">チャンネル未選択</div>
+            <div id="player-channel-sub" class="player-channel-sub">Twitch Custom Player</div>
           </div>
         </div>
-      </section>
-
-      <section class="chat-wrap">
-        <div id="chat-placeholder" class="placeholder">
-          チャンネルを読み込むと、ここにチャットが表示されます。
+        <div class="player-topbar-actions">
+          <button id="favorite-toggle-btn" type="button" class="pill-icon-btn" aria-label="お気に入り">♡</button>
+          <button id="open-settings-btn" type="button" class="pill-icon-btn" aria-label="設定">⚙</button>
         </div>
-        <iframe id="twitch-chat" class="chat-frame" title="Twitch Chat"></iframe>
-      </section>
-    </main>
+      </header>
 
-    <p id="status-msg" class="status-msg">待機中</p>
+      <!-- 既存フォーム互換（非表示ではなく必要時に使える軽量バー） -->
+      <form id="channel-form" class="channel-form-hidden" hidden>
+        <input id="channel-input" type="text" value="batora324" autocomplete="off" autocapitalize="none" />
+        <button type="submit">再生</button>
+      </form>
+
+      <main class="main-layout">
+        <section class="player-wrap">
+          <div id="player-placeholder" class="placeholder">
+            ホームや探すから配信を選択してください。
+          </div>
+
+          <div id="player-container" class="player-container">
+            <div id="twitch-player" class="player-box"></div>
+
+            <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
+
+            <div id="danmaku-layer" class="danmaku-layer"></div>
+
+            <!-- 右端の縦積みコントロール群：一番上に全画面切替(⛶)、その下に三点リーダ(⋯)、弾幕(弾) -->
+            <div id="right-control-stack" class="right-control-stack">
+              <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
+                ⛶
+              </button>
+
+              <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
+                <button id="hud-more-btn" type="button" class="glass-btn addon-btn" aria-label="設定メニュー">
+                  ⋯
+                </button>
+                <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
+                  弾
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="chat-wrap">
+          <div id="chat-placeholder" class="placeholder">
+            チャンネルを読み込むと、ここにチャットが表示されます。
+          </div>
+          <iframe id="twitch-chat" class="chat-frame" title="Twitch Chat"></iframe>
+        </section>
+      </main>
+
+      <p id="status-msg" class="status-msg">待機中</p>
+    </section>
+
+    <!-- ========== 下部タブバー（ホーム / 探す の2つのみ） ========== -->
+    <nav id="bottom-nav" class="bottom-nav" aria-label="メインナビゲーション">
+      <button id="nav-home-btn" type="button" class="bottom-nav-btn is-active">
+        <span class="nav-icon" aria-hidden="true">⌂</span>
+        <span class="nav-label">ホーム</span>
+      </button>
+      <button id="nav-browse-btn" type="button" class="bottom-nav-btn">
+        <span class="nav-icon" aria-hidden="true">⌕</span>
+        <span class="nav-label">探す</span>
+      </button>
+    </nav>
   </div>
 
+  <!-- ========== 疑似横画面オーバーレイ（既存維持） ========== -->
   <div id="landscape-overlay" class="landscape-overlay" hidden>
     <div id="landscape-stage" class="landscape-stage">
       <div id="landscape-player-slot" class="landscape-player-slot"></div>
     </div>
   </div>
 
+  <!-- ========== 階層式設定モーダル（既存維持） ========== -->
   <div id="settings-modal" class="settings-modal" hidden>
     <div class="settings-card glass-panel">
       <div class="settings-header">

@@ -1,7 +1,58 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
 const STORAGE_KEY = "tcp_danmaku_settings_v2";
 const STATS_STORAGE_KEY = "tcp_stats_overlay_v3";
+const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
+const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
+// Twitch Developer Console で発行した Client ID をここに貼り付けます
+const TWITCH_CLIENT_ID = "YOUR_TWITCH_CLIENT_ID";
+const REDIRECT_URI = window.location.origin + window.location.pathname;
+const OAUTH_SCOPES = "user:read:follows";
+
+// ===== 画面ナビゲーション =====
+const viewHome = document.getElementById("view-home");
+const viewBrowse = document.getElementById("view-browse");
+const viewPlayer = document.getElementById("view-player");
+const bottomNav = document.getElementById("bottom-nav");
+const navHomeBtn = document.getElementById("nav-home-btn");
+const navBrowseBtn = document.getElementById("nav-browse-btn");
+
+const loginBtn = document.getElementById("login-btn");
+const logoutBtn = document.getElementById("logout-btn");
+const loginPromptBtn = document.getElementById("login-prompt-btn");
+const homeLoginPrompt = document.getElementById("home-login-prompt");
+
+const homeTabFollowing = document.getElementById("home-tab-following");
+const homeTabLive = document.getElementById("home-tab-live");
+const homeFollowingPanel = document.getElementById("home-following-panel");
+const homeLivePanel = document.getElementById("home-live-panel");
+const followingLiveList = document.getElementById("following-live-list");
+const followingEmptyMsg = document.getElementById("following-empty-msg");
+const liveStreamsList = document.getElementById("live-streams-list");
+const liveEmptyMsg = document.getElementById("live-empty-msg");
+
+const browseSearchForm = document.getElementById("browse-search-form");
+const browseSearchInput = document.getElementById("browse-search-input");
+const browseSearchClear = document.getElementById("browse-search-clear");
+const browseTabCategories = document.getElementById("browse-tab-categories");
+const browseTabChannels = document.getElementById("browse-tab-channels");
+const browseSearchResultsWrap = document.getElementById("browse-search-results-wrap");
+const browseSearchList = document.getElementById("browse-search-list");
+const browseSearchEmpty = document.getElementById("browse-search-empty");
+const browseCategoriesPanel = document.getElementById("browse-categories-panel");
+const categoriesGrid = document.getElementById("categories-grid");
+const categoriesEmptyMsg = document.getElementById("categories-empty-msg");
+const browseChannelsPanel = document.getElementById("browse-channels-panel");
+const browseChannelsList = document.getElementById("browse-channels-list");
+const browseChannelsEmptyMsg = document.getElementById("browse-channels-empty-msg");
+
+const backToHomeBtn = document.getElementById("back-to-home-btn");
+const playerChannelAvatar = document.getElementById("player-channel-avatar");
+const playerChannelName = document.getElementById("player-channel-name");
+const playerChannelSub = document.getElementById("player-channel-sub");
+const favoriteToggleBtn = document.getElementById("favorite-toggle-btn");
+
+// ===== 既存プレイヤー要素 =====
 const form = document.getElementById("channel-form");
 const input = document.getElementById("channel-input");
 const statusMsg = document.getElementById("status-msg");
@@ -90,12 +141,16 @@ let ircSocket = null;
 let ircConnected = false;
 let laneIndex = 0;
 let statsIntervalId = null;
+let lastPageBeforePlayer = "home";
 
 let lastValidFps = null;
 let lastValidLatency = null;
-
 let thirdPartyEmotes = new Map();
 let thirdPartyLoadedRoomId = "";
+
+let accessToken = "";
+let currentUser = null;
+let favoriteChannels = [];
 
 const defaultSettings = {
   enabled: true,
@@ -138,6 +193,12 @@ function safeStorageSet(key, val) {
   } catch {}
 }
 
+function safeStorageRemove(key) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {}
+}
+
 function loadSettings() {
   try {
     const raw = safeStorageGet(STORAGE_KEY);
@@ -158,9 +219,400 @@ function loadStatsSettings() {
   }
 }
 
+function loadFavorites() {
+  try {
+    const raw = safeStorageGet(FAV_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 let settings = loadSettings();
 let statsSettings = loadStatsSettings();
+favoriteChannels = loadFavorites();
 
+function isConfiguredClientId() {
+  return Boolean(TWITCH_CLIENT_ID && TWITCH_CLIENT_ID !== "YOUR_TWITCH_CLIENT_ID");
+}
+
+function formatViewerCount(num) {
+  const n = Number(num) || 0;
+  if (n >= 10000) return `${(n / 10000).toFixed(1)}万`;
+  return n.toLocaleString("ja-JP");
+}
+
+function buildThumbnailUrl(tpl, width = 320, height = 180) {
+  if (!tpl) return "";
+  return tpl.replace("{width}", String(width)).replace("{height}", String(height));
+}
+
+function extractTokenFromHash() {
+  const hash = window.location.hash;
+  if (!hash || !hash.includes("access_token=")) return;
+  const params = new URLSearchParams(hash.slice(1));
+  const token = params.get("access_token");
+  if (token) {
+    accessToken = token;
+    safeStorageSet(TOKEN_STORAGE_KEY, token);
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+}
+
+function startTwitchLogin() {
+  if (!isConfiguredClientId()) {
+    alert("Twitchログインを有効にするには、app.js の TWITCH_CLIENT_ID にご自身の Client ID を設定してください。");
+    return;
+  }
+  const url =
+    "https://id.twitch.tv/oauth2/authorize" +
+    `?client_id=${encodeURIComponent(TWITCH_CLIENT_ID)}` +
+    `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}` +
+    "&response_type=token" +
+    `&scope=${encodeURIComponent(OAUTH_SCOPES)}`;
+  window.location.href = url;
+}
+
+function logoutTwitch() {
+  accessToken = "";
+  currentUser = null;
+  safeStorageRemove(TOKEN_STORAGE_KEY);
+  syncAuthUI();
+  renderHomeData();
+}
+
+function syncAuthUI() {
+  const loggedIn = Boolean(accessToken && isConfiguredClientId());
+  loginBtn.hidden = loggedIn;
+  logoutBtn.hidden = !loggedIn;
+  homeLoginPrompt.hidden = loggedIn;
+}
+
+async function twitchApiFetch(path) {
+  if (!accessToken || !isConfiguredClientId()) return null;
+  try {
+    const res = await fetch(`https://api.twitch.tv/helix/${path}`, {
+      headers: {
+        "Client-ID": TWITCH_CLIENT_ID,
+        "Authorization": `Bearer ${accessToken}`
+      }
+    });
+    if (res.status === 401) {
+      logoutTwitch();
+      return null;
+    }
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function createStreamCard(stream) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "stream-card";
+
+  const thumbWrap = document.createElement("div");
+  thumbWrap.className = "stream-thumb-wrap";
+  if (stream.thumbnail_url) {
+    const img = document.createElement("img");
+    img.className = "stream-thumb";
+    img.src = buildThumbnailUrl(stream.thumbnail_url, 320, 180);
+    img.alt = stream.title || stream.user_name || "";
+    img.loading = "lazy";
+    thumbWrap.appendChild(img);
+  }
+  const badge = document.createElement("div");
+  badge.className = "viewer-badge";
+  const dot = document.createElement("span");
+  dot.className = "viewer-dot";
+  badge.appendChild(dot);
+  badge.appendChild(document.createTextNode(formatViewerCount(stream.viewer_count)));
+  thumbWrap.appendChild(badge);
+
+  const meta = document.createElement("div");
+  meta.className = "stream-meta";
+
+  const userRow = document.createElement("div");
+  userRow.className = "stream-user-row";
+  const userName = document.createElement("span");
+  userName.className = "stream-user-name";
+  userName.textContent = stream.user_name || stream.user_login || "";
+  userRow.appendChild(userName);
+
+  const title = document.createElement("div");
+  title.className = "stream-title";
+  title.textContent = stream.title || "ライブ配信中";
+
+  const game = document.createElement("div");
+  game.className = "stream-game";
+  game.textContent = stream.game_name || "";
+
+  meta.appendChild(userRow);
+  meta.appendChild(title);
+  if (stream.game_name) meta.appendChild(game);
+
+  if (Array.isArray(stream.tags) && stream.tags.length > 0) {
+    const tagRow = document.createElement("div");
+    tagRow.className = "tag-row";
+    stream.tags.slice(0, 2).forEach((t) => {
+      const pill = document.createElement("span");
+      pill.className = "tag-pill";
+      pill.textContent = t;
+      tagRow.appendChild(pill);
+    });
+    meta.appendChild(tagRow);
+  }
+
+  btn.appendChild(thumbWrap);
+  btn.appendChild(meta);
+
+  btn.addEventListener("click", () => {
+    openPlayerScreen(stream.user_login || stream.user_name, {
+      displayName: stream.user_name || stream.user_login,
+      subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`
+    });
+  });
+
+  return btn;
+}
+
+function createQuickChannelCard(loginName, noteText = "タップして再生") {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "stream-card";
+
+  const thumbWrap = document.createElement("div");
+  thumbWrap.className = "stream-thumb-wrap";
+  thumbWrap.style.display = "flex";
+  thumbWrap.style.alignItems = "center";
+  thumbWrap.style.justifyContent = "center";
+  thumbWrap.style.color = "#bf94ff";
+  thumbWrap.style.fontWeight = "800";
+  thumbWrap.textContent = "LIVE";
+
+  const meta = document.createElement("div");
+  meta.className = "stream-meta";
+  const userRow = document.createElement("div");
+  userRow.className = "stream-user-row";
+  userRow.textContent = loginName;
+  const sub = document.createElement("div");
+  sub.className = "stream-game";
+  sub.textContent = noteText;
+
+  meta.appendChild(userRow);
+  meta.appendChild(sub);
+  btn.appendChild(thumbWrap);
+  btn.appendChild(meta);
+
+  btn.addEventListener("click", () => {
+    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player" });
+  });
+  return btn;
+}
+
+async function renderHomeData() {
+  followingLiveList.innerHTML = "";
+  liveStreamsList.innerHTML = "";
+
+  if (!accessToken || !isConfiguredClientId()) {
+    followingEmptyMsg.hidden = false;
+    followingEmptyMsg.textContent = favoriteChannels.length > 0
+      ? "ログインするとライブ状況が自動表示されます（下はローカルお気に入り）。"
+      : "ログインするか、お気に入りを追加してください。";
+
+    if (favoriteChannels.length > 0) {
+      favoriteChannels.forEach((ch) => followingLiveList.appendChild(createQuickChannelCard(ch, "お気に入り（タップで再生）")));
+    } else {
+      followingLiveList.appendChild(createQuickChannelCard("batora324", "サンプル（タップで再生）"));
+    }
+
+    liveEmptyMsg.hidden = false;
+    liveEmptyMsg.textContent = "Client ID 設定・ログイン後に現在ライブ中のおすすめ配信が表示されます。";
+    return;
+  }
+
+  if (!currentUser) {
+    const me = await twitchApiFetch("users");
+    currentUser = me?.data?.[0] || null;
+  }
+
+  if (currentUser?.id) {
+    const followed = await twitchApiFetch(`streams/followed?user_id=${encodeURIComponent(currentUser.id)}&first=25`);
+    const list = followed?.data || [];
+    followingEmptyMsg.hidden = list.length > 0;
+    followingEmptyMsg.textContent = "現在ライブ配信中のフォローチャンネルはありません。";
+    list.forEach((s) => followingLiveList.appendChild(createStreamCard(s)));
+  }
+
+  const live = await twitchApiFetch("streams?first=25&language=ja");
+  const liveList = live?.data || [];
+  liveEmptyMsg.hidden = liveList.length > 0;
+  liveList.forEach((s) => liveStreamsList.appendChild(createStreamCard(s)));
+}
+
+async function renderBrowseData() {
+  categoriesGrid.innerHTML = "";
+  browseChannelsList.innerHTML = "";
+
+  if (!accessToken || !isConfiguredClientId()) {
+    categoriesEmptyMsg.hidden = false;
+    categoriesEmptyMsg.textContent = "ログインするとカテゴリー一覧が表示されます。上の検索バーからチャンネル名を直接入力して再生できます。";
+    browseChannelsEmptyMsg.hidden = false;
+    browseChannelsEmptyMsg.textContent = "ログインするとライブ配信中のチャンネル一覧が表示されます。";
+    return;
+  }
+
+  const topGames = await twitchApiFetch("games/top?first=18");
+  const games = topGames?.data || [];
+  categoriesEmptyMsg.hidden = games.length > 0;
+  games.forEach((g) => {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "category-card";
+    const img = document.createElement("img");
+    img.className = "category-boxart";
+    img.src = buildThumbnailUrl(g.box_art_url, 180, 240);
+    img.alt = g.name || "";
+    img.loading = "lazy";
+    const name = document.createElement("div");
+    name.className = "category-name";
+    name.textContent = g.name || "";
+    card.appendChild(img);
+    card.appendChild(name);
+    card.addEventListener("click", () => {
+      switchBrowseSubtab("channels");
+      loadStreamsByGame(g.id);
+    });
+    categoriesGrid.appendChild(card);
+  });
+
+  const live = await twitchApiFetch("streams?first=25&language=ja");
+  const liveList = live?.data || [];
+  browseChannelsEmptyMsg.hidden = liveList.length > 0;
+  liveList.forEach((s) => browseChannelsList.appendChild(createStreamCard(s)));
+}
+
+async function loadStreamsByGame(gameId) {
+  browseChannelsList.innerHTML = "";
+  const data = await twitchApiFetch(`streams?game_id=${encodeURIComponent(gameId)}&first=25`);
+  const list = data?.data || [];
+  browseChannelsEmptyMsg.hidden = list.length > 0;
+  list.forEach((s) => browseChannelsList.appendChild(createStreamCard(s)));
+}
+
+async function performBrowseSearch(rawQuery) {
+  const q = String(rawQuery || "").trim();
+  browseSearchClear.hidden = !q;
+  if (!q) {
+    browseSearchResultsWrap.hidden = true;
+    return;
+  }
+
+  browseSearchResultsWrap.hidden = false;
+  browseSearchList.innerHTML = "";
+
+  const normalized = normalizeChannel(q);
+  if (!accessToken || !isConfiguredClientId()) {
+    browseSearchEmpty.hidden = true;
+    browseSearchList.appendChild(createQuickChannelCard(normalized, "このチャンネルを再生"));
+    return;
+  }
+
+  const res = await twitchApiFetch(`search/channels?query=${encodeURIComponent(q)}&live_only=true&first=20`);
+  const list = res?.data || [];
+  if (list.length === 0) {
+    browseSearchEmpty.hidden = false;
+    browseSearchList.appendChild(createQuickChannelCard(normalized, "直接入力で再生を試す"));
+    return;
+  }
+  browseSearchEmpty.hidden = true;
+  list.forEach((ch) => {
+    const card = createStreamCard({
+      user_login: ch.broadcaster_login,
+      user_name: ch.display_name,
+      title: ch.title,
+      game_name: ch.game_name,
+      thumbnail_url: ch.thumbnail_url,
+      viewer_count: ch.is_live ? 1 : 0,
+      tags: ch.tags
+    });
+    browseSearchList.appendChild(card);
+  });
+}
+
+function switchPage(page) {
+  viewHome.hidden = page !== "home";
+  viewBrowse.hidden = page !== "browse";
+  viewPlayer.hidden = page !== "player";
+  bottomNav.hidden = page === "player";
+
+  navHomeBtn.classList.toggle("is-active", page === "home");
+  navBrowseBtn.classList.toggle("is-active", page === "browse");
+
+  if (page === "browse" && categoriesGrid.children.length === 0) {
+    renderBrowseData();
+  }
+}
+
+function switchHomeSubtab(tab) {
+  const isFollowing = tab === "following";
+  homeTabFollowing.classList.toggle("is-active", isFollowing);
+  homeTabLive.classList.toggle("is-active", !isFollowing);
+  homeFollowingPanel.hidden = !isFollowing;
+  homeLivePanel.hidden = isFollowing;
+}
+
+function switchBrowseSubtab(tab) {
+  const isCategories = tab === "categories";
+  browseTabCategories.classList.toggle("is-active", isCategories);
+  browseTabChannels.classList.toggle("is-active", !isCategories);
+  browseCategoriesPanel.hidden = !isCategories;
+  browseChannelsPanel.hidden = isCategories;
+}
+
+function syncFavoriteButton() {
+  const isFav = Boolean(currentChannel && favoriteChannels.includes(currentChannel));
+  favoriteToggleBtn.textContent = isFav ? "♥" : "♡";
+  favoriteToggleBtn.classList.toggle("is-fav", isFav);
+}
+
+function toggleFavoriteChannel() {
+  if (!currentChannel) return;
+  if (favoriteChannels.includes(currentChannel)) {
+    favoriteChannels = favoriteChannels.filter((c) => c !== currentChannel);
+  } else {
+    favoriteChannels.push(currentChannel);
+  }
+  safeStorageSet(FAV_STORAGE_KEY, JSON.stringify(favoriteChannels));
+  syncFavoriteButton();
+  if (!accessToken || !isConfiguredClientId()) {
+    renderHomeData();
+  }
+}
+
+function openPlayerScreen(channelRaw, meta = {}) {
+  if (!viewHome.hidden) lastPageBeforePlayer = "home";
+  if (!viewBrowse.hidden) lastPageBeforePlayer = "browse";
+
+  const ch = normalizeChannel(channelRaw);
+  playerChannelName.textContent = meta.displayName || ch || "チャンネル未選択";
+  playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
+  playerChannelAvatar.textContent = (meta.displayName || ch || "T").slice(0, 1).toUpperCase();
+
+  switchPage("player");
+  loadChannel(ch);
+  syncFavoriteButton();
+}
+
+function backFromPlayer() {
+  if (isLandscape) exitLandscape();
+  switchPage(lastPageBeforePlayer || "home");
+}
+
+// ===== 既存プレイヤー制御（維持） =====
 function saveSettings() {
   settings = {
     enabled: optEnabled.checked,
@@ -463,6 +915,7 @@ async function loadChannel(rawChannel) {
 
   currentChannel = channel;
   input.value = channel;
+  syncFavoriteButton();
 
   playerPlaceholder.classList.add("is-hidden");
   chatPlaceholder.classList.add("is-hidden");
@@ -955,7 +1408,6 @@ document.addEventListener("touchstart", (e) => {
   }
 }, { passive: true });
 
-/* 余白（黒帯・オーバーレイ外枠）タップのみで独自スイッチを表示／非表示トグル */
 landscapeOverlay.addEventListener("click", (e) => {
   if (!isLandscape) return;
   if (e.target.closest("#right-control-stack, #settings-modal, #player-container")) return;
@@ -1039,8 +1491,46 @@ Object.values(statInputs).forEach((el) => {
   });
 });
 
+// ===== ナビ・ログイン・検索イベント =====
+navHomeBtn.addEventListener("click", () => switchPage("home"));
+navBrowseBtn.addEventListener("click", () => switchPage("browse"));
+
+homeTabFollowing.addEventListener("click", () => switchHomeSubtab("following"));
+homeTabLive.addEventListener("click", () => switchHomeSubtab("live"));
+
+browseTabCategories.addEventListener("click", () => switchBrowseSubtab("categories"));
+browseTabChannels.addEventListener("click", () => switchBrowseSubtab("channels"));
+
+browseSearchForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  performBrowseSearch(browseSearchInput.value);
+});
+browseSearchInput.addEventListener("input", () => {
+  browseSearchClear.hidden = !browseSearchInput.value;
+});
+browseSearchClear.addEventListener("click", () => {
+  browseSearchInput.value = "";
+  browseSearchClear.hidden = true;
+  browseSearchResultsWrap.hidden = true;
+});
+
+loginBtn.addEventListener("click", startTwitchLogin);
+loginPromptBtn.addEventListener("click", startTwitchLogin);
+logoutBtn.addEventListener("click", logoutTwitch);
+
+backToHomeBtn.addEventListener("click", backFromPlayer);
+favoriteToggleBtn.addEventListener("click", toggleFavoriteChannel);
+
+// ===== 初期化 =====
+extractTokenFromHash();
+if (!accessToken) {
+  accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
+}
+syncAuthUI();
 syncSettingsUI();
 syncStatsUI();
 syncAddonVisibility();
 startStatsLoop();
 showOverlayControls(false);
+renderHomeData();
+switchPage("home");
