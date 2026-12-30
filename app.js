@@ -6,7 +6,7 @@ const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 // Twitch Developer Console で発行した Client ID をここに貼り付けます
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v6.7-dev";
+const APP_VERSION = "v6.9-dev";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1472,10 +1472,13 @@ async function togglePictureInPicture() {
       return;
     }
 
-    setStatus("この配信・ブラウザでは直接PiPを起動できません（横画面全画面または動画のPiPボタンをお試しください）");
-    alert("現在のプレイヤー埋め込み（クロスオリジンiframe／iOS Safariの制限）では独自ボタンから直接PiPを開けない場合があります。");
+    // iOS Safari やクロスオリジン iframe 制限で外部JSから直接 PiP を開けない場合の案内
+    setStatus("iOS Safari / 埋め込み制限により外部ボタンからは直接PiPを開けません（横画面＋弾幕または動画内の公式PiPをご利用ください）");
+    if (!isLandscape) {
+      enterLandscape();
+    }
   } catch {
-    setStatus("ピクチャインピクチャを起動できませんでした");
+    setStatus("この環境では外部ボタンからPiPを起動できません（動画内の公式PiP操作をお試しください）");
   } finally {
     syncPipButtonState();
   }
@@ -1597,6 +1600,18 @@ hudMoreBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   openSettingsModal("main");
 });
+
+const reloadStreamBtn = document.getElementById("reload-stream-btn");
+if (reloadStreamBtn) {
+  reloadStreamBtn.addEventListener("click", () => {
+    closeSettingsModal();
+    if (currentChannel) {
+      loadChannel(currentChannel, { forceReload: true });
+    } else {
+      setStatus("再接続するチャンネルが選択されていません");
+    }
+  });
+}
 
 openSettingsBtn.addEventListener("click", () => openSettingsModal("main"));
 closeSettingsBtn.addEventListener("click", closeSettingsModal);
