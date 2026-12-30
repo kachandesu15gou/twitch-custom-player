@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.6";
+const APP_VERSION = "v9.4.7";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -589,6 +589,7 @@ function syncSettingsUI() {
   valSize.textContent = settings.size; valOpacity.textContent = settings.opacity; valStrokeWidth.textContent = Number(settings.strokeWidth ?? 1.5).toFixed(1);
   valEmoteScale.textContent = Number(settings.emoteScale ?? 1.15).toFixed(2); valMaxChars.textContent = settings.maxChars ?? 0;
   summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF"; hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
+  if (typeof syncCustomSelectLabels === "function") syncCustomSelectLabels();
 }
 function syncStatsUI() {
   statInputs.enabled.checked = Boolean(statsSettings.enabled); statInputs.hideNa.checked = Boolean(statsSettings.hideNa);
@@ -599,6 +600,7 @@ function syncStatsUI() {
   ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution"].forEach((k) => { if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]); });
   valStatFontSize.textContent = statsSettings.fontSize ?? 12; valStatBgOpacity.textContent = statsSettings.bgOpacity ?? 62; valStatTextOpacity.textContent = statsSettings.textOpacity ?? 100;
   summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF"; applyStatsStyle(); statsOverlay.hidden = !statsSettings.enabled;
+  if (typeof syncCustomSelectLabels === "function") syncCustomSelectLabels();
 }
 function applyStatsStyle() {
   statsOverlay.classList.remove("is-align-left", "is-align-center", "is-align-right");
@@ -950,9 +952,18 @@ function ensureDanmakuLoop() {
     for (const item of Array.from(activeDanmakuItems)) {
       if (!item.el.isConnected) { activeDanmakuItems.delete(item); continue; }
       let f = 1;
-      if (item.easing === "curve" || item.easing === "exitFast") {
+      if (item.easing === "curve" || item.easing === "exitFast" || item.easing === "edgeAccel") {
         const p = Math.min(1, Math.max(0, (sw - item.x) / (sw + item.width)));
-        f = item.easing === "curve" ? 0.85 + 0.65 * Math.pow(Math.abs(p - 0.5) * 2, 2.2) : (p < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((p - 0.6) / 0.4, 2));
+        if (item.easing === "curve") {
+          f = 0.85 + 0.65 * Math.pow(Math.abs(p - 0.5) * 2, 2.2);
+        } else if (item.easing === "exitFast") {
+          f = p < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((p - 0.6) / 0.4, 2);
+        } else {
+          // 出現する瞬間(p=0付近)・消失する瞬間(p=1付近)だけ少し加速
+          const enterBoost = p < 0.18 ? 0.45 * Math.pow(1 - p / 0.18, 2) : 0;
+          const exitBoost = p > 0.82 ? 0.45 * Math.pow((p - 0.82) / 0.18, 2) : 0;
+          f = 0.96 + enterBoost + exitBoost;
+        }
       }
       item.x -= item.speedPxPerSec * f * dt;
       item.el.style.transform = `translate3d(${item.x.toFixed(1)}px, 0, 0)`;
@@ -1051,7 +1062,7 @@ async function copyAdvancedDiagnostics() {
   catch { diagnosticsStatus.textContent = "結果欄を長押ししてコピーしてください。"; }
 }
 
-function showSettingsView(viewName) {
+function showSettingsView(viewName) { if (typeof closeCustomSelectMenu === "function") closeCustomSelectMenu();
   viewMain.hidden = viewName !== "main"; viewQuality.hidden = viewName !== "quality"; viewStats.hidden = viewName !== "stats";
   viewDanmaku.hidden = viewName !== "danmaku"; viewDiagnostics.hidden = viewName !== "diagnostics"; settingsBackBtn.hidden = viewName === "main";
   settingsTitle.textContent = viewName === "quality" ? "画質選択" : viewName === "stats" ? "情報オーバーレイ" : viewName === "danmaku" ? "弾幕設定" : viewName === "diagnostics" ? "詳細な再生環境診断" : "設定";
@@ -1072,7 +1083,7 @@ function openSettingsModal(initialView = "main") {
   settingsModal.hidden = false;
   clearTimeout(addonAutoHideTimer);
 }
-function closeSettingsModal() { settingsModal.hidden = true; showOverlayControls(isLandscape); }
+function closeSettingsModal() { if (typeof closeCustomSelectMenu === "function") closeCustomSelectMenu(); settingsModal.hidden = true; showOverlayControls(isLandscape); }
 
 function syncOrientationMode() {
   if (!isLandscape) { landscapeOverlay.classList.remove("is-os-landscape"); settingsModal.classList.remove("is-landscape"); return; }
@@ -1186,9 +1197,144 @@ logoutBtn.addEventListener("click", logoutTwitch);
 backToHomeBtn.addEventListener("click", backFromPlayer);
 favoriteToggleBtn.addEventListener("click", toggleFavoriteChannel);
 
+
+// ===== カスタムセレクト（横画面回転時にiOS標準ピッカーの向きが崩れる問題を回避） =====
+let activeCustomSelectMenu = null;
+let activeCustomSelectTrigger = null;
+
+function closeCustomSelectMenu() {
+  if (activeCustomSelectMenu) {
+    activeCustomSelectMenu.remove();
+    activeCustomSelectMenu = null;
+  }
+  activeCustomSelectTrigger = null;
+}
+
+function syncCustomSelectLabels() {
+  document.querySelectorAll("select.setting-select[data-custom-ready='1']").forEach((sel) => {
+    const trigger = sel.nextElementSibling;
+    if (!trigger || !trigger.classList.contains("custom-select-trigger")) return;
+    const labelEl = trigger.querySelector(".custom-select-label");
+    if (!labelEl) return;
+    const selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
+    labelEl.textContent = selectedOpt ? selectedOpt.textContent : "";
+  });
+}
+
+function openCustomSelectMenu(sel, trigger) {
+  if (activeCustomSelectTrigger === trigger) {
+    closeCustomSelectMenu();
+    return;
+  }
+  closeCustomSelectMenu();
+
+  const host = (isLandscape && landscapeStage && settingsModal.parentElement === landscapeStage)
+    ? landscapeStage
+    : document.body;
+
+  const menu = document.createElement("div");
+  menu.className = "custom-select-menu";
+
+  Array.from(sel.options).forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "custom-select-option";
+    const isSel = opt.value === sel.value;
+    if (isSel) btn.classList.add("is-selected");
+    const check = document.createElement("span");
+    check.className = "custom-select-check";
+    check.textContent = isSel ? "✓" : "";
+    const txt = document.createElement("span");
+    txt.textContent = opt.textContent;
+    btn.appendChild(check);
+    btn.appendChild(txt);
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (sel.value !== opt.value) {
+        sel.value = opt.value;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      syncCustomSelectLabels();
+      closeCustomSelectMenu();
+    });
+    menu.appendChild(btn);
+  });
+
+  menu.addEventListener("click", (e) => e.stopPropagation());
+  host.appendChild(menu);
+
+  // 位置計算（rotationを考慮するためhost内の相対座標またはclient座標で配置）
+  const hostRect = host.getBoundingClientRect();
+  const trigRect = trigger.getBoundingClientRect();
+  const rotated = isLandscape && !window.matchMedia("(orientation: landscape)").matches && host === landscapeStage;
+
+  menu.style.position = rotated ? "absolute" : "fixed";
+  if (rotated) {
+    // 90deg回転しているlandscapeStage内でのローカル座標へ変換
+    const stageW = host.clientWidth;
+    const stageH = host.clientHeight;
+    const relX = trigRect.top - hostRect.top;
+    const relY = hostRect.right - trigRect.right;
+    const trigH = trigRect.width;
+    const menuW = Math.min(240, Math.max(150, menu.offsetWidth || 160));
+    const menuH = Math.min(220, menu.offsetHeight || 140);
+    let left = Math.max(8, Math.min(stageW - menuW - 8, relX - menuW + trigRect.height));
+    let top = relY + trigH + 6;
+    if (top + menuH > stageH - 8) top = Math.max(8, relY - menuH - 6);
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  } else {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuW = Math.min(240, Math.max(150, menu.offsetWidth || 160));
+    const menuH = Math.min(220, menu.offsetHeight || 140);
+    let left = Math.max(8, Math.min(vw - menuW - 8, trigRect.right - menuW));
+    let top = trigRect.bottom + 6;
+    if (top + menuH > vh - 8) top = Math.max(8, trigRect.top - menuH - 6);
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  activeCustomSelectMenu = menu;
+  activeCustomSelectTrigger = trigger;
+}
+
+function initCustomSelects() {
+  document.querySelectorAll("select.setting-select").forEach((sel) => {
+    if (sel.dataset.customReady === "1") return;
+    sel.dataset.customReady = "1";
+    sel.style.display = "none";
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "custom-select-trigger";
+    const label = document.createElement("span");
+    label.className = "custom-select-label";
+    const arrow = document.createElement("span");
+    arrow.className = "custom-select-arrow";
+    arrow.textContent = "▾";
+    trigger.appendChild(label);
+    trigger.appendChild(arrow);
+
+    sel.insertAdjacentElement("afterend", trigger);
+    trigger.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openCustomSelectMenu(sel, trigger);
+    });
+  });
+  syncCustomSelectLabels();
+}
+
+document.addEventListener("click", (e) => {
+  if (activeCustomSelectMenu && !e.target.closest(".custom-select-menu, .custom-select-trigger")) {
+    closeCustomSelectMenu();
+  }
+});
+
 const appVersionBadge = document.getElementById("app-version-badge");
 if (appVersionBadge) appVersionBadge.textContent = APP_VERSION;
 
 extractTokenFromHash();
 if (!accessToken) accessToken = safeStorageGet(TOKEN_STORAGE_KEY) || "";
-syncAuthUI(); syncSettingsUI(); syncStatsUI(); syncAddonVisibility(); recalcDanmakuMetrics(); startStatsLoop(); showOverlayControls(false); renderHomeData(); switchPage("home");
+initCustomSelects(); syncAuthUI(); syncSettingsUI(); syncStatsUI(); syncAddonVisibility(); recalcDanmakuMetrics(); startStatsLoop(); showOverlayControls(false); renderHomeData(); switchPage("home");
