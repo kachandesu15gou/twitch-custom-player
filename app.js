@@ -436,7 +436,7 @@ function createStreamCard(stream) {
     openPlayerScreen(stream.user_login || stream.user_name, {
       displayName: stream.user_name || stream.user_login,
       subText: `${formatViewerCount(stream.viewer_count)}人視聴中${stream.game_name ? "・" + stream.game_name : ""}`,
-      autoLandscape: true
+      autoLandscape: false
     });
   });
 
@@ -472,7 +472,7 @@ function createQuickChannelCard(loginName, noteText = "タップして再生") {
   btn.appendChild(meta);
 
   btn.addEventListener("click", () => {
-    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player", autoLandscape: true });
+    openPlayerScreen(loginName, { displayName: loginName, subText: "Twitch Custom Player", autoLandscape: false });
   });
   return btn;
 }
@@ -1029,13 +1029,21 @@ async function toggleFollowingSwitcher() {
 async function switchChannelSeamless(channelRaw, meta = {}) {
   const ch = normalizeChannel(channelRaw);
   if (!ch) return;
+  const keepLandscape = isLandscape;
   closeFollowingSwitcher();
   playerChannelName.textContent = meta.displayName || ch;
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
   if (settings.clearOnSwitch !== false) clearAllDanmaku();
   await loadChannel(ch);
-  if (isLandscape && settings.enabled) connectIRC(ch);
+  if (keepLandscape && !isLandscape) {
+    enterLandscape();
+  } else if (isLandscape) {
+    syncOrientationMode();
+    syncAddonVisibility();
+    recalcDanmakuMetrics();
+    if (settings.enabled) connectIRC(ch);
+  }
   showOverlayControls(true);
 }
 
