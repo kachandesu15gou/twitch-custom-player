@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v3.4</div>
+      <div class="brand">TCP v3.6</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -51,6 +51,8 @@
       <div id="landscape-player-slot" class="landscape-player-slot">
         <!-- 弾幕レイヤー（プレイヤーの上に重ねる） -->
         <div id="danmaku-layer" class="danmaku-layer"></div>
+        <!-- 透明ガード層（iframe上の長押し選択・保存メニューを抑止しつつタップは通す） -->
+        <div id="iframe-guard" class="iframe-guard" aria-hidden="true"></div>
       </div>
 
       <div class="landscape-hud">

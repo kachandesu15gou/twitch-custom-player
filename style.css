@@ -177,6 +177,12 @@ button {
   justify-content: flex-start;
   padding: 0 0 0 8px;
   background: #000;
+  transition: none !important;
+  animation: none !important;
+}
+
+.landscape-stage.no-transition {
+  transition: none !important;
 }
 
 .landscape-overlay.is-os-landscape .landscape-stage {
@@ -203,6 +209,18 @@ button {
   z-index: 1;
   width: 100% !important;
   height: 100% !important;
+}
+
+/* 透明ガード層：iframe上の長押しコピー・画像保存を抑止 */
+.iframe-guard {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  background: transparent;
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* 弾幕レイヤー */

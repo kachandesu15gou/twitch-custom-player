@@ -15,8 +15,10 @@ const chatPlaceholder = document.getElementById("chat-placeholder");
 const enterLandscapeBtn = document.getElementById("enter-landscape-btn");
 const exitLandscapeBtn = document.getElementById("exit-landscape-btn");
 const landscapeOverlay = document.getElementById("landscape-overlay");
+const landscapeStage = document.getElementById("landscape-stage");
 const landscapeSlot = document.getElementById("landscape-player-slot");
 const danmakuLayer = document.getElementById("danmaku-layer");
+const iframeGuard = document.getElementById("iframe-guard");
 const landscapeDanmakuToggle = document.getElementById("landscape-danmaku-toggle");
 
 const openSettingsBtn = document.getElementById("open-settings-btn");
@@ -476,7 +478,8 @@ function closeSettingsModal() {
   settingsModal.hidden = true;
 }
 
-/* 画面向きの同期（OSが横向きならCSS疑似回転を解除） */
+/* 画面向きの同期（回転アニメを抑止しつつOS横向き時はCSS疑似回転を解除） */
+let orientTimer = null;
 function syncOrientationMode() {
   if (!isLandscape) {
     landscapeOverlay.classList.remove("is-os-landscape");
@@ -484,10 +487,15 @@ function syncOrientationMode() {
     return;
   }
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
+  landscapeStage.classList.add("no-transition");
   landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
   if (!settingsModal.hidden) {
     settingsModal.classList.toggle("is-landscape", !osIsLandscape);
   }
+  clearTimeout(orientTimer);
+  orientTimer = setTimeout(() => {
+    landscapeStage.classList.remove("no-transition");
+  }, 180);
 }
 
 async function tryLockLandscape() {
@@ -495,9 +503,7 @@ async function tryLockLandscape() {
     if (screen.orientation && typeof screen.orientation.lock === "function") {
       await screen.orientation.lock("landscape");
     }
-  } catch {
-    // iOS Safari はロック非対応のためCSS疑似横画面へフォールバック
-  }
+  } catch {}
 }
 
 function unlockOrientation() {
@@ -512,6 +518,7 @@ function unlockOrientation() {
 function enterLandscape() {
   const channel = normalizeChannel(input.value) || currentChannel;
   isLandscape = true;
+  landscapeStage.classList.add("no-transition");
   landscapeSlot.insertBefore(playerBox, danmakuLayer);
   landscapeOverlay.hidden = false;
   document.body.style.overflow = "hidden";
@@ -530,6 +537,7 @@ function exitLandscape() {
   isLandscape = false;
   settingsModal.classList.remove("is-landscape");
   landscapeOverlay.classList.remove("is-os-landscape");
+  landscapeStage.classList.remove("no-transition");
   playerWrap.appendChild(playerBox);
   landscapeOverlay.hidden = true;
   document.body.style.overflow = "";
@@ -541,9 +549,64 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-/* 長押し選択・コンテキストメニューの抑止（コピー誤爆対策） */
+/* 透明ガード層：短タップはiframeへパスし、長押し（コピー・画像保存）をブロック */
+let guardTouchStartY = 0;
+let guardTouchStartX = 0;
+let guardLongPressTimer = null;
+let guardBlocked = false;
+
+if (iframeGuard) {
+  iframeGuard.addEventListener("touchstart", (e) => {
+    if (!e.touches || e.touches.length === 0) return;
+    guardBlocked = false;
+    guardTouchStartX = e.touches[0].clientX;
+    guardTouchStartY = e.touches[0].clientY;
+    clearTimeout(guardLongPressTimer);
+    guardLongPressTimer = setTimeout(() => {
+      guardBlocked = true;
+    }, 320);
+  }, { passive: true });
+
+  iframeGuard.addEventListener("touchmove", (e) => {
+    if (!e.touches || e.touches.length === 0) return;
+    const dx = Math.abs(e.touches[0].clientX - guardTouchStartX);
+    const dy = Math.abs(e.touches[0].clientY - guardTouchStartY);
+    if (dx > 12 || dy > 12) {
+      clearTimeout(guardLongPressTimer);
+    }
+  }, { passive: true });
+
+  iframeGuard.addEventListener("touchend", (e) => {
+    clearTimeout(guardLongPressTimer);
+    if (guardBlocked) {
+      e.preventDefault();
+      guardBlocked = false;
+      return;
+    }
+    // 短タップ時はガードを一時的に貫通させてTwitchプレイヤーの操作（音声ON/再生）を通す
+    e.preventDefault();
+    iframeGuard.style.pointerEvents = "none";
+    const t = e.changedTouches && e.changedTouches[0];
+    if (t) {
+      const target = document.elementFromPoint(t.clientX, t.clientY);
+      if (target && typeof target.click === "function") {
+        target.click();
+      }
+    }
+    setTimeout(() => {
+      if (isLandscape) iframeGuard.style.pointerEvents = "auto";
+    }, 280);
+  }, { passive: false });
+
+  iframeGuard.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+}
+
+/* 長押し選択・コンテキストメニューの抑止 */
 document.addEventListener("contextmenu", (e) => {
-  if (isLandscape || e.target.closest("#landscape-overlay, #danmaku-layer")) {
+  if (isLandscape || e.target.closest("#landscape-overlay, #danmaku-layer, #iframe-guard")) {
     e.preventDefault();
   }
 });
