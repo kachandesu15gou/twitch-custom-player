@@ -1,11 +1,11 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v93";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v93";
+const STORAGE_KEY = "tcp_danmaku_settings_v94";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v94";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.3.0";
+const APP_VERSION = "v9.4.1";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1466,12 +1466,19 @@ function ensureDanmakuLoop() {
         activeDanmakuItems.delete(item);
         continue;
       }
-      // 速度カーブ（curve選択時は中盤少し速く、端で緩やか）
+      // 速度カーブ
       let speedFactor = 1;
-      if (item.easing === "curve") {
+      if (item.easing === "curve" || item.easing === "exitFast") {
         const totalDist = stageW + item.width;
         const progress = totalDist > 0 ? Math.min(1, Math.max(0, (stageW - item.x) / totalDist)) : 0;
-        speedFactor = 0.72 + 0.56 * Math.sin(progress * Math.PI);
+        if (item.easing === "curve") {
+          // 端（入る瞬間・出る瞬間）が速く、中盤は普通〜ゆったり
+          const edge = Math.abs(progress - 0.5) * 2; // 0(中央) .. 1(端)
+          speedFactor = 0.85 + 0.65 * Math.pow(edge, 2.2);
+        } else {
+          // 前半〜中盤は普通に流れて、出る瞬間（後半）だけ加速
+          speedFactor = progress < 0.6 ? 0.92 : 0.92 + 0.95 * Math.pow((progress - 0.6) / 0.4, 2);
+        }
       }
 
       item.x -= item.speedPxPerSec * speedFactor * dtSec;
@@ -1603,7 +1610,7 @@ function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimi
     x: stageW,
     width: measuredWidth,
     speedPxPerSec,
-    easing: settings.easing === "curve" ? "curve" : "linear",
+    easing: (settings.easing === "curve" || settings.easing === "exitFast") ? settings.easing : "linear",
     createdAt: nowMs,
     maxLifeMs: Math.ceil((durationSec + 4) * 1000)
   };
@@ -1765,8 +1772,7 @@ function openSettingsModal(initialView = "main") {
   } else if (!isLandscape && settingsModal.parentElement !== document.body) {
     document.body.appendChild(settingsModal);
   }
-  const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
-  settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
+  settingsModal.classList.toggle("is-landscape", Boolean(isLandscape));
   settingsModal.hidden = false;
   clearTimeout(addonAutoHideTimer);
 }
