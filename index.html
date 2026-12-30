@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v3.6</div>
+      <div class="brand">TCP v4.0</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -22,8 +22,7 @@
         />
         <button type="submit">再生</button>
       </form>
-      <button id="enter-landscape-btn" type="button" class="ghost-btn">横画面にする</button>
-      <button id="open-settings-btn" type="button" class="ghost-btn">弾幕設定</button>
+      <button id="open-settings-btn" type="button" class="ghost-btn">設定</button>
     </header>
 
     <main class="main-layout">
@@ -31,7 +30,45 @@
         <div id="player-placeholder" class="placeholder">
           チャンネル名を入力して「再生」を押してください。
         </div>
-        <div id="twitch-player" class="player-box"></div>
+
+        <!-- Twitchプレイヤー本体＋自作クリアガラスHUDをひとまとめにしたコンテナ -->
+        <div id="player-container" class="player-container">
+          <div id="twitch-player" class="player-box"></div>
+
+          <!-- 弾幕レイヤー（プレイヤーの上に重ねる） -->
+          <div id="danmaku-layer" class="danmaku-layer"></div>
+
+          <!-- 自作クリアガラスHUDオーバーレイ -->
+          <div id="custom-hud" class="custom-hud" aria-label="プレイヤー操作">
+            <!-- 中央：再生 / 一時停止 -->
+            <button id="hud-play-btn" type="button" class="glass-btn hud-center-btn" aria-label="再生・停止">
+              <span id="hud-play-icon">❚❚</span>
+            </button>
+
+            <!-- 左下：ミュート切替 -->
+            <button id="hud-mute-btn" type="button" class="glass-btn hud-mute-btn" aria-label="音声・ミュート">
+              <span id="hud-mute-icon">🔇</span>
+            </button>
+
+            <!-- 右下：全画面＋その上に歯車（設定）＋その上に弾（弾幕ON/OFF） -->
+            <div class="hud-right-stack">
+              <button id="hud-danmaku-btn" type="button" class="glass-btn hud-stack-btn is-active" aria-label="弾幕ON/OFF">
+                弾
+              </button>
+              <button id="hud-settings-btn" type="button" class="glass-btn hud-stack-btn" aria-label="設定">
+                ⚙
+              </button>
+              <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-stack-btn" aria-label="全画面切替">
+                ⛶
+              </button>
+            </div>
+          </div>
+
+          <!-- 「元のTwitch UIモード」中だけ右上に小さく出る解除ボタン -->
+          <button id="restore-custom-ui-btn" type="button" class="glass-btn restore-ui-btn" hidden>
+            自作UIに戻す
+          </button>
+        </div>
       </section>
 
       <section class="chat-wrap">
@@ -45,80 +82,105 @@
     <p id="status-msg" class="status-msg">待機中</p>
   </div>
 
-  <!-- 疑似横画面オーバーレイ -->
+  <!-- 疑似横画面（全画面）オーバーレイ -->
   <div id="landscape-overlay" class="landscape-overlay" hidden>
     <div id="landscape-stage" class="landscape-stage">
-      <div id="landscape-player-slot" class="landscape-player-slot">
-        <!-- 弾幕レイヤー（プレイヤーの上に重ねる） -->
-        <div id="danmaku-layer" class="danmaku-layer"></div>
-        <!-- 透明ガード層（iframe上の長押し選択・保存メニューを抑止しつつタップは通す） -->
-        <div id="iframe-guard" class="iframe-guard" aria-hidden="true"></div>
-      </div>
-
-      <div class="landscape-hud">
-        <button id="exit-landscape-btn" type="button" class="hud-btn">縦画面に戻る</button>
-        <button id="landscape-danmaku-toggle" type="button" class="hud-btn">弾幕: ON</button>
-        <button id="landscape-settings-btn" type="button" class="hud-btn">設定</button>
-      </div>
+      <div id="landscape-player-slot" class="landscape-player-slot"></div>
     </div>
   </div>
 
-  <!-- 弾幕設定モーダル -->
+  <!-- 階層付き 設定モーダル（iPhoneクリアガラス風） -->
   <div id="settings-modal" class="settings-modal" hidden>
-    <div class="settings-card">
+    <div class="settings-card glass-panel">
       <div class="settings-header">
-        <h2>弾幕設定</h2>
-        <button id="close-settings-btn" type="button" class="ghost-btn">閉じる</button>
+        <div class="settings-title-wrap">
+          <button id="settings-back-btn" type="button" class="ghost-btn small-btn" hidden>‹ 戻る</button>
+          <h2 id="settings-title">設定</h2>
+        </div>
+        <button id="close-settings-btn" type="button" class="ghost-btn small-btn">閉じる</button>
       </div>
 
-      <div class="setting-body">
-        <div class="setting-row-inline">
-          <label for="opt-enabled">弾幕を表示する</label>
-          <input id="opt-enabled" type="checkbox" checked />
-        </div>
+      <!-- メイン階層 -->
+      <div id="settings-view-main" class="settings-view">
+        <button id="nav-quality-btn" type="button" class="menu-row-btn">
+          <span>画質選択</span>
+          <span class="menu-row-value"><span id="summary-quality">自動</span> ›</span>
+        </button>
 
-        <div class="setting-row">
-          <label for="opt-speed">流れる速度（秒: 小さいほど速い）: <span id="val-speed">7</span>秒</label>
-          <input id="opt-speed" type="range" min="3" max="15" step="1" value="7" />
-        </div>
+        <button id="nav-danmaku-btn" type="button" class="menu-row-btn">
+          <span>弾幕設定</span>
+          <span class="menu-row-value"><span id="summary-danmaku">ON</span> ›</span>
+        </button>
 
-        <div class="setting-row">
-          <label for="opt-size">文字サイズ: <span id="val-size">24</span>px</label>
-          <input id="opt-size" type="range" min="14" max="38" step="1" value="24" />
-        </div>
+        <button id="toggle-native-ui-btn" type="button" class="menu-row-btn">
+          <span>下のUI（元のTwitch操作）に戻る</span>
+          <span class="menu-row-value" id="summary-native-ui">OFF</span>
+        </button>
 
-        <div class="setting-row">
-          <label for="opt-opacity">透明度: <span id="val-opacity">60</span>%</label>
-          <input id="opt-opacity" type="range" min="20" max="100" step="5" value="60" />
-        </div>
-
-        <div class="setting-row">
-          <label for="opt-lines">最大レーン数（行数）: <span id="val-lines">10</span>行</label>
-          <input id="opt-lines" type="range" min="3" max="15" step="1" value="10" />
-        </div>
-
-        <div class="setting-row">
-          <label for="opt-max-chars">最大文字数（0=無制限、超えたら流さない）: <span id="val-max-chars">0</span>文字</label>
-          <input id="opt-max-chars" type="range" min="0" max="120" step="5" value="0" />
-        </div>
-
-        <div class="setting-row-inline">
-          <label for="opt-third-party">外部スタンプ対応（7TV / BTTV / FFZ）</label>
-          <input id="opt-third-party" type="checkbox" checked />
-        </div>
-
-        <div class="setting-col">
-          <label for="opt-ng">NGワード（カンマ「,」区切り）</label>
-          <textarea id="opt-ng" rows="2" placeholder="例: スパム, 荒らし"></textarea>
-        </div>
-
-        <div class="setting-actions">
-          <button id="test-danmaku-btn" type="button" class="ghost-btn">テスト弾幕を流す</button>
-          <button id="save-settings-btn" type="button">保存</button>
-        </div>
         <p class="setting-note">
-          ※横画面モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。Twitch公式スタンプ＋7TV/BTTV/FFZに対応しています。
+          ※「元のTwitch操作」をONにすると、動画の下にあるTwitch公式ボタンをそのまま触れます。右上の「自作UIに戻す」でいつでも解除できます。
         </p>
+      </div>
+
+      <!-- 画質選択階層 -->
+      <div id="settings-view-quality" class="settings-view" hidden>
+        <div id="quality-list" class="quality-list"></div>
+        <p class="setting-note">
+          ※配信側やiOS Safariの仕様により「自動」しか表示されない場合があります。
+        </p>
+      </div>
+
+      <!-- 弾幕設定階層 -->
+      <div id="settings-view-danmaku" class="settings-view" hidden>
+        <div class="setting-body">
+          <div class="setting-row-inline">
+            <label for="opt-enabled">弾幕を表示する</label>
+            <input id="opt-enabled" type="checkbox" checked />
+          </div>
+
+          <div class="setting-row">
+            <label for="opt-speed">流れる速度（秒: 小さいほど速い）: <span id="val-speed">7</span>秒</label>
+            <input id="opt-speed" type="range" min="3" max="15" step="1" value="7" />
+          </div>
+
+          <div class="setting-row">
+            <label for="opt-size">文字サイズ: <span id="val-size">24</span>px</label>
+            <input id="opt-size" type="range" min="14" max="38" step="1" value="24" />
+          </div>
+
+          <div class="setting-row">
+            <label for="opt-opacity">透明度: <span id="val-opacity">60</span>%</label>
+            <input id="opt-opacity" type="range" min="20" max="100" step="5" value="60" />
+          </div>
+
+          <div class="setting-row">
+            <label for="opt-lines">最大レーン数（行数）: <span id="val-lines">10</span>行</label>
+            <input id="opt-lines" type="range" min="3" max="15" step="1" value="10" />
+          </div>
+
+          <div class="setting-row">
+            <label for="opt-max-chars">最大文字数（0=無制限、超えたら流さない）: <span id="val-max-chars">0</span>文字</label>
+            <input id="opt-max-chars" type="range" min="0" max="120" step="5" value="0" />
+          </div>
+
+          <div class="setting-row-inline">
+            <label for="opt-third-party">外部スタンプ対応（7TV / BTTV / FFZ）</label>
+            <input id="opt-third-party" type="checkbox" checked />
+          </div>
+
+          <div class="setting-col">
+            <label for="opt-ng">NGワード（カンマ「,」区切り）</label>
+            <textarea id="opt-ng" rows="2" placeholder="例: スパム, 荒らし"></textarea>
+          </div>
+
+          <div class="setting-actions">
+            <button id="test-danmaku-btn" type="button" class="ghost-btn">テスト弾幕を流す</button>
+            <button id="save-settings-btn" type="button">保存</button>
+          </div>
+          <p class="setting-note">
+            ※横画面（全画面）モード中にTwitchの全体チャット（匿名IRC）を自動受信して流します。
+          </p>
+        </div>
       </div>
     </div>
   </div>

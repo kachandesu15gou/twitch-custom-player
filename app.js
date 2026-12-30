@@ -6,27 +6,51 @@ const input = document.getElementById("channel-input");
 const statusMsg = document.getElementById("status-msg");
 
 const playerWrap = document.querySelector(".player-wrap");
+const playerContainer = document.getElementById("player-container");
 const playerBox = document.getElementById("twitch-player");
 const playerPlaceholder = document.getElementById("player-placeholder");
+const danmakuLayer = document.getElementById("danmaku-layer");
 
 const chatFrame = document.getElementById("twitch-chat");
 const chatPlaceholder = document.getElementById("chat-placeholder");
 
-const enterLandscapeBtn = document.getElementById("enter-landscape-btn");
-const exitLandscapeBtn = document.getElementById("exit-landscape-btn");
 const landscapeOverlay = document.getElementById("landscape-overlay");
 const landscapeStage = document.getElementById("landscape-stage");
 const landscapeSlot = document.getElementById("landscape-player-slot");
-const danmakuLayer = document.getElementById("danmaku-layer");
-const iframeGuard = document.getElementById("iframe-guard");
-const landscapeDanmakuToggle = document.getElementById("landscape-danmaku-toggle");
 
+/* 自作HUDボタン */
+const customHud = document.getElementById("custom-hud");
+const hudPlayBtn = document.getElementById("hud-play-btn");
+const hudPlayIcon = document.getElementById("hud-play-icon");
+const hudMuteBtn = document.getElementById("hud-mute-btn");
+const hudMuteIcon = document.getElementById("hud-mute-icon");
+const hudDanmakuBtn = document.getElementById("hud-danmaku-btn");
+const hudSettingsBtn = document.getElementById("hud-settings-btn");
+const hudFullscreenBtn = document.getElementById("hud-fullscreen-btn");
+const restoreCustomUiBtn = document.getElementById("restore-custom-ui-btn");
+
+/* 設定モーダル */
 const openSettingsBtn = document.getElementById("open-settings-btn");
-const landscapeSettingsBtn = document.getElementById("landscape-settings-btn");
 const closeSettingsBtn = document.getElementById("close-settings-btn");
+const settingsBackBtn = document.getElementById("settings-back-btn");
+const settingsTitle = document.getElementById("settings-title");
+const settingsModal = document.getElementById("settings-modal");
+
+const viewMain = document.getElementById("settings-view-main");
+const viewQuality = document.getElementById("settings-view-quality");
+const viewDanmaku = document.getElementById("settings-view-danmaku");
+
+const navQualityBtn = document.getElementById("nav-quality-btn");
+const navDanmakuBtn = document.getElementById("nav-danmaku-btn");
+const toggleNativeUiBtn = document.getElementById("toggle-native-ui-btn");
+const qualityList = document.getElementById("quality-list");
+
+const summaryQuality = document.getElementById("summary-quality");
+const summaryDanmaku = document.getElementById("summary-danmaku");
+const summaryNativeUi = document.getElementById("summary-native-ui");
+
 const saveSettingsBtn = document.getElementById("save-settings-btn");
 const testDanmakuBtn = document.getElementById("test-danmaku-btn");
-const settingsModal = document.getElementById("settings-modal");
 
 const optEnabled = document.getElementById("opt-enabled");
 const optSpeed = document.getElementById("opt-speed");
@@ -47,8 +71,13 @@ let twitchPlayer = null;
 let currentChannel = "";
 let currentRoomId = "";
 let isLandscape = false;
+let isNativeUiMode = false;
+let isHudVisible = true;
+let hudAutoHideTimer = null;
 let ircSocket = null;
 let laneIndex = 0;
+let isPausedState = false;
+let isMutedState = true;
 
 /* 外部スタンプ辞書（name -> url） */
 let thirdPartyEmotes = new Map();
@@ -111,7 +140,13 @@ function syncSettingsUI() {
   valLines.textContent = settings.lines;
   valMaxChars.textContent = settings.maxChars;
 
-  landscapeDanmakuToggle.textContent = settings.enabled ? "弾幕: ON" : "弾幕: OFF";
+  summaryDanmaku.textContent = settings.enabled ? "ON" : "OFF";
+  summaryNativeUi.textContent = isNativeUiMode ? "ON" : "OFF";
+  hudDanmakuBtn.classList.toggle("is-active", settings.enabled);
+}
+
+function setStatus(text) {
+  statusMsg.textContent = text;
 }
 
 function normalizeChannel(raw) {
@@ -122,10 +157,63 @@ function normalizeChannel(raw) {
     .replace(/[/?#].*$/, "");
 }
 
-function setStatus(text) {
-  statusMsg.textContent = text;
+/* HUD表示 / 自動非表示 */
+function showHud(autoHide = true) {
+  if (isNativeUiMode) return;
+  isHudVisible = true;
+  customHud.classList.remove("is-controls-hidden");
+  clearTimeout(hudAutoHideTimer);
+  if (autoHide) {
+    hudAutoHideTimer = setTimeout(() => {
+      if (!isNativeUiMode && settingsModal.hidden) {
+        isHudVisible = false;
+        customHud.classList.add("is-controls-hidden");
+      }
+    }, 3200);
+  }
 }
 
+function toggleHud() {
+  if (isNativeUiMode) return;
+  if (isHudVisible) {
+    isHudVisible = false;
+    clearTimeout(hudAutoHideTimer);
+    customHud.classList.add("is-controls-hidden");
+  } else {
+    showHud(true);
+  }
+}
+
+/* 元のTwitch UIモード切替 */
+function setNativeUiMode(enabled) {
+  isNativeUiMode = enabled;
+  playerContainer.classList.toggle("is-native-ui", enabled);
+  restoreCustomUiBtn.hidden = !enabled;
+  summaryNativeUi.textContent = enabled ? "ON" : "OFF";
+  if (enabled) {
+    clearTimeout(hudAutoHideTimer);
+    setStatus("元のTwitch UIモード（右上の「自作UIに戻す」で解除）");
+  } else {
+    showHud(true);
+    setStatus("自作UIモードに戻しました");
+  }
+}
+
+/* プレイヤー状態のアイコン更新 */
+function syncPlayerStateIcons() {
+  if (twitchPlayer) {
+    try {
+      isPausedState = typeof twitchPlayer.isPaused === "function" ? twitchPlayer.isPaused() : isPausedState;
+    } catch {}
+    try {
+      isMutedState = typeof twitchPlayer.getMuted === "function" ? twitchPlayer.getMuted() : isMutedState;
+    } catch {}
+  }
+  hudPlayIcon.textContent = isPausedState ? "▶" : "❚❚";
+  hudMuteIcon.textContent = isMutedState ? "🔇" : "🔊";
+}
+
+/* チャンネル読み込み */
 function loadChannel(rawChannel) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) {
@@ -156,6 +244,8 @@ function loadChannel(rawChannel) {
   if (twitchPlayer && typeof twitchPlayer.setChannel === "function") {
     twitchPlayer.setChannel(channel);
     twitchPlayer.play();
+    isPausedState = false;
+    syncPlayerStateIcons();
     setStatus(`「${channel}」へ切り替えました。`);
   } else {
     playerBox.innerHTML = "";
@@ -169,7 +259,19 @@ function loadChannel(rawChannel) {
     });
 
     twitchPlayer.addEventListener(Twitch.Player.READY, () => {
-      setStatus(`「${channel}」再生準備OK（タップで音声ON）。`);
+      syncPlayerStateIcons();
+      refreshQualitySummary();
+      setStatus(`「${channel}」再生準備OK（左下の🔇で音声ON）。`);
+    });
+
+    twitchPlayer.addEventListener(Twitch.Player.PLAY, () => {
+      isPausedState = false;
+      syncPlayerStateIcons();
+    });
+
+    twitchPlayer.addEventListener(Twitch.Player.PAUSE, () => {
+      isPausedState = true;
+      syncPlayerStateIcons();
     });
 
     twitchPlayer.addEventListener(Twitch.Player.OFFLINE, () => {
@@ -177,8 +279,74 @@ function loadChannel(rawChannel) {
     });
   }
 
+  showHud(true);
+
   if (isLandscape && settings.enabled) {
     connectIRC(channel);
+  }
+}
+
+/* 画質取得・反映 */
+function getQualityLabel(q) {
+  if (!q) return "自動";
+  if (typeof q === "string") return q === "auto" ? "自動" : q;
+  return q.name || q.group || "自動";
+}
+
+function refreshQualitySummary() {
+  if (!twitchPlayer || typeof twitchPlayer.getQuality !== "function") {
+    summaryQuality.textContent = "自動";
+    return;
+  }
+  try {
+    const q = twitchPlayer.getQuality();
+    summaryQuality.textContent = q === "auto" || !q ? "自動" : q;
+  } catch {
+    summaryQuality.textContent = "自動";
+  }
+}
+
+function renderQualityList() {
+  qualityList.innerHTML = "";
+  let qualities = [];
+  let current = "auto";
+
+  if (twitchPlayer) {
+    try {
+      if (typeof twitchPlayer.getQualities === "function") {
+        qualities = twitchPlayer.getQualities() || [];
+      }
+      if (typeof twitchPlayer.getQuality === "function") {
+        current = twitchPlayer.getQuality() || "auto";
+      }
+    } catch {}
+  }
+
+  if (!Array.isArray(qualities) || qualities.length === 0) {
+    qualities = [{ group: "auto", name: "自動" }];
+  }
+
+  for (const item of qualities) {
+    const group = typeof item === "string" ? item : item.group;
+    const label = getQualityLabel(item);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quality-option-btn";
+    if (group === current) btn.classList.add("is-selected");
+    btn.textContent = group === current ? `✓ ${label}` : label;
+    btn.addEventListener("click", () => {
+      try {
+        if (twitchPlayer && typeof twitchPlayer.setQuality === "function") {
+          twitchPlayer.setQuality(group);
+        }
+        summaryQuality.textContent = label;
+        setStatus(`画質を「${label}」に変更しました`);
+      } catch {
+        setStatus("画質の変更に失敗しました");
+      }
+      renderQualityList();
+    });
+    qualityList.appendChild(btn);
   }
 }
 
@@ -268,7 +436,6 @@ function parseTagValue(tagsStr, key) {
   return m ? m[1] : "";
 }
 
-/* Twitch IRCの emotes タグ解析 */
 function parseEmotesTag(tagsStr) {
   const raw = parseTagValue(tagsStr, "emotes");
   if (!raw) return [];
@@ -292,7 +459,6 @@ function parseEmotesTag(tagsStr) {
   return list;
 }
 
-/* 弾幕DOM構築（Twitch公式スタンプ + 7TV/BTTV/FFZ + テキスト） */
 function buildDanmakuContent(text, emotes) {
   const frag = document.createDocumentFragment();
   const emoteHeight = Math.round(settings.size * 1.15);
@@ -348,7 +514,6 @@ function buildDanmakuContent(text, emotes) {
   return frag;
 }
 
-/* 文字数制限・NGワード判定 */
 function isOverMaxChars(text) {
   const limit = Number(settings.maxChars) || 0;
   if (limit <= 0) return false;
@@ -396,7 +561,6 @@ function spawnDanmaku(text, emotes = [], { bypassLimit = false } = {}) {
   });
 }
 
-/* Twitch 匿名IRC (justinfan) 接続 */
 function disconnectIRC() {
   if (ircSocket) {
     try {
@@ -466,20 +630,41 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 }
 
-/* モーダル開閉 */
-function openSettingsModal() {
+/* モーダル階層制御 */
+function showSettingsView(viewName) {
+  viewMain.hidden = viewName !== "main";
+  viewQuality.hidden = viewName !== "quality";
+  viewDanmaku.hidden = viewName !== "danmaku";
+  settingsBackBtn.hidden = viewName === "main";
+
+  if (viewName === "main") {
+    settingsTitle.textContent = "設定";
+    refreshQualitySummary();
+    syncSettingsUI();
+  } else if (viewName === "quality") {
+    settingsTitle.textContent = "画質選択";
+    renderQualityList();
+  } else if (viewName === "danmaku") {
+    settingsTitle.textContent = "弾幕設定";
+  }
+}
+
+function openSettingsModal(initialView = "main") {
   syncSettingsUI();
+  refreshQualitySummary();
+  showSettingsView(initialView);
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
   settingsModal.classList.toggle("is-landscape", isLandscape && !osIsLandscape);
   settingsModal.hidden = false;
+  clearTimeout(hudAutoHideTimer);
 }
 
 function closeSettingsModal() {
   settingsModal.hidden = true;
+  if (!isNativeUiMode) showHud(true);
 }
 
-/* 画面向きの同期（回転アニメを抑止しつつOS横向き時はCSS疑似回転を解除） */
-let orientTimer = null;
+/* 画面向きの同期（CSS疑似回転フォールバック維持） */
 function syncOrientationMode() {
   if (!isLandscape) {
     landscapeOverlay.classList.remove("is-os-landscape");
@@ -487,49 +672,27 @@ function syncOrientationMode() {
     return;
   }
   const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
-  landscapeStage.classList.add("no-transition");
   landscapeOverlay.classList.toggle("is-os-landscape", osIsLandscape);
   if (!settingsModal.hidden) {
     settingsModal.classList.toggle("is-landscape", !osIsLandscape);
   }
-  clearTimeout(orientTimer);
-  orientTimer = setTimeout(() => {
-    landscapeStage.classList.remove("no-transition");
-  }, 180);
 }
 
-async function tryLockLandscape() {
-  try {
-    if (screen.orientation && typeof screen.orientation.lock === "function") {
-      await screen.orientation.lock("landscape");
-    }
-  } catch {}
-}
-
-function unlockOrientation() {
-  try {
-    if (screen.orientation && typeof screen.orientation.unlock === "function") {
-      screen.orientation.unlock();
-    }
-  } catch {}
-}
-
-/* 縦横切り替え */
+/* 全画面（横画面）切替 */
 function enterLandscape() {
   const channel = normalizeChannel(input.value) || currentChannel;
   isLandscape = true;
-  landscapeStage.classList.add("no-transition");
-  landscapeSlot.insertBefore(playerBox, danmakuLayer);
+  landscapeSlot.appendChild(playerContainer);
   landscapeOverlay.hidden = false;
   document.body.style.overflow = "hidden";
-  tryLockLandscape();
   syncOrientationMode();
+  showHud(true);
 
   if (channel) {
     currentChannel = channel;
     if (settings.enabled) connectIRC(channel);
   } else {
-    setStatus("横画面中（チャンネル未指定：弾幕テストは可能）");
+    setStatus("全画面中（チャンネル未指定：弾幕テストは可能）");
   }
 }
 
@@ -537,85 +700,21 @@ function exitLandscape() {
   isLandscape = false;
   settingsModal.classList.remove("is-landscape");
   landscapeOverlay.classList.remove("is-os-landscape");
-  landscapeStage.classList.remove("no-transition");
-  playerWrap.appendChild(playerBox);
+  playerWrap.appendChild(playerContainer);
   landscapeOverlay.hidden = true;
   document.body.style.overflow = "";
   danmakuLayer.innerHTML = "";
   disconnectIRC();
-  unlockOrientation();
+  showHud(true);
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-/* 透明ガード層：短タップはiframeへパスし、長押し（コピー・画像保存）をブロック */
-let guardTouchStartY = 0;
-let guardTouchStartX = 0;
-let guardLongPressTimer = null;
-let guardBlocked = false;
-
-if (iframeGuard) {
-  iframeGuard.addEventListener("touchstart", (e) => {
-    if (!e.touches || e.touches.length === 0) return;
-    guardBlocked = false;
-    guardTouchStartX = e.touches[0].clientX;
-    guardTouchStartY = e.touches[0].clientY;
-    clearTimeout(guardLongPressTimer);
-    guardLongPressTimer = setTimeout(() => {
-      guardBlocked = true;
-    }, 320);
-  }, { passive: true });
-
-  iframeGuard.addEventListener("touchmove", (e) => {
-    if (!e.touches || e.touches.length === 0) return;
-    const dx = Math.abs(e.touches[0].clientX - guardTouchStartX);
-    const dy = Math.abs(e.touches[0].clientY - guardTouchStartY);
-    if (dx > 12 || dy > 12) {
-      clearTimeout(guardLongPressTimer);
-    }
-  }, { passive: true });
-
-  iframeGuard.addEventListener("touchend", (e) => {
-    clearTimeout(guardLongPressTimer);
-    if (guardBlocked) {
-      e.preventDefault();
-      guardBlocked = false;
-      return;
-    }
-    // 短タップ時はガードを一時的に貫通させてTwitchプレイヤーの操作（音声ON/再生）を通す
-    e.preventDefault();
-    iframeGuard.style.pointerEvents = "none";
-    const t = e.changedTouches && e.changedTouches[0];
-    if (t) {
-      const target = document.elementFromPoint(t.clientX, t.clientY);
-      if (target && typeof target.click === "function") {
-        target.click();
-      }
-    }
-    setTimeout(() => {
-      if (isLandscape) iframeGuard.style.pointerEvents = "auto";
-    }, 280);
-  }, { passive: false });
-
-  iframeGuard.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  });
-}
-
-/* 長押し選択・コンテキストメニューの抑止 */
+/* 長押しメニュー抑止 */
 document.addEventListener("contextmenu", (e) => {
-  if (isLandscape || e.target.closest("#landscape-overlay, #danmaku-layer, #iframe-guard")) {
+  if (!isNativeUiMode && e.target.closest("#player-container, #landscape-overlay")) {
     e.preventDefault();
-  }
-});
-
-document.addEventListener("selectionchange", () => {
-  if (!isLandscape) return;
-  const sel = window.getSelection && window.getSelection();
-  if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-    sel.removeAllRanges();
   }
 });
 
@@ -625,14 +724,49 @@ form.addEventListener("submit", (e) => {
   loadChannel(input.value);
 });
 
-enterLandscapeBtn.addEventListener("click", enterLandscape);
-exitLandscapeBtn.addEventListener("click", exitLandscape);
+/* HUD背景タップで表示/非表示 */
+customHud.addEventListener("click", (e) => {
+  if (e.target === customHud) {
+    toggleHud();
+  }
+});
 
-landscapeDanmakuToggle.addEventListener("click", () => {
+hudPlayBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!twitchPlayer) {
+    loadChannel(input.value);
+    return;
+  }
+  try {
+    if (isPausedState) {
+      twitchPlayer.play();
+      isPausedState = false;
+    } else {
+      twitchPlayer.pause();
+      isPausedState = true;
+    }
+  } catch {}
+  syncPlayerStateIcons();
+  showHud(true);
+});
+
+hudMuteBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!twitchPlayer) return;
+  try {
+    const nextMuted = !isMutedState;
+    twitchPlayer.setMuted(nextMuted);
+    isMutedState = nextMuted;
+  } catch {}
+  syncPlayerStateIcons();
+  showHud(true);
+});
+
+hudDanmakuBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
   settings.enabled = !settings.enabled;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI();
-
   if (!settings.enabled) {
     danmakuLayer.innerHTML = "";
     disconnectIRC();
@@ -645,21 +779,48 @@ landscapeDanmakuToggle.addEventListener("click", () => {
       setStatus("弾幕をONにしました");
     }
   }
+  showHud(true);
 });
 
-openSettingsBtn.addEventListener("click", openSettingsModal);
-landscapeSettingsBtn.addEventListener("click", openSettingsModal);
+hudSettingsBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  openSettingsModal("main");
+});
+
+hudFullscreenBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (isLandscape) {
+    exitLandscape();
+  } else {
+    enterLandscape();
+  }
+});
+
+restoreCustomUiBtn.addEventListener("click", () => {
+  setNativeUiMode(false);
+});
+
+openSettingsBtn.addEventListener("click", () => openSettingsModal("main"));
 closeSettingsBtn.addEventListener("click", closeSettingsModal);
+settingsBackBtn.addEventListener("click", () => showSettingsView("main"));
+
+navQualityBtn.addEventListener("click", () => showSettingsView("quality"));
+navDanmakuBtn.addEventListener("click", () => showSettingsView("danmaku"));
+
+toggleNativeUiBtn.addEventListener("click", () => {
+  setNativeUiMode(!isNativeUiMode);
+  closeSettingsModal();
+});
 
 saveSettingsBtn.addEventListener("click", () => {
   saveSettings();
-  closeSettingsModal();
+  showSettingsView("main");
 });
 
 testDanmakuBtn.addEventListener("click", () => {
   saveSettings();
   if (!isLandscape) {
-    alert("横画面モードにすると弾幕が流れます！");
+    alert("全画面（右下の⛶）にすると弾幕が流れます！");
     return;
   }
   spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { bypassLimit: true });
@@ -676,3 +837,4 @@ testDanmakuBtn.addEventListener("click", () => {
 });
 
 syncSettingsUI();
+syncPlayerStateIcons();
