@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.3</div>
+      <div class="brand">TCP v5.4</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -42,8 +42,13 @@
 
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- Twitch公式UIに連動するフローティング操作（右下：公式⚙/⛶のすぐ左に「弾」「⋯」） -->
-          <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット">
+          <!-- 全画面切替ボタン（v5.1ベース：通常時はこれだけ右下に表示） -->
+          <button id="hud-fullscreen-btn" type="button" class="glass-btn hud-fullscreen-btn" aria-label="全画面切替">
+            ⛶
+          </button>
+
+          <!-- 横画面モード時のみ表示する「弾」「⋯」 -->
+          <div id="native-addon-bar" class="native-addon-bar" aria-label="弾幕・設定ショートカット" hidden>
             <button id="hud-danmaku-btn" type="button" class="glass-btn addon-btn is-active" aria-label="弾幕ON/OFF">
               弾
             </button>
@@ -51,10 +56,6 @@
               ⋯
             </button>
           </div>
-
-          <button id="restore-custom-ui-btn" type="button" class="glass-btn restore-ui-btn" hidden>
-            自作UIに戻す
-          </button>
         </div>
       </section>
 
@@ -101,13 +102,8 @@
           <span class="menu-row-value"><span id="summary-danmaku">ON</span> ›</span>
         </button>
 
-        <button id="toggle-native-ui-btn" type="button" class="menu-row-btn">
-          <span>元のTwitch操作モード</span>
-          <span class="menu-row-value" id="summary-native-ui">ON</span>
-        </button>
-
         <p class="setting-note">
-          ※v5.3はTwitch公式UIを主役にし、画面タップで「弾」「⋯」が連動表示・自動収納されます。
+          ※通常時は右下の「⛶」で横画面モードに切り替えられます。「弾」「⋯」は横画面モード時のみ、Twitch公式UIの左隣に表示されます。
         </p>
       </div>
 
