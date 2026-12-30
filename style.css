@@ -1203,28 +1203,44 @@ button {
 .diagnostics-status { margin:10px 0; color:var(--muted, #aaa); font-size:.82rem; }
 .diagnostics-output { box-sizing:border-box; width:100%; max-height:42vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border-radius:12px; background:rgba(0,0,0,.32); color:var(--text, #eee); font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; user-select:text; -webkit-user-select:text; }
 
-/* ===== v9.4.2: 疑似横画面時のモーダル・切替ポップオーバー向き修正 & 3枚目風カード ===== */
-.settings-modal.is-landscape .settings-card {
-  transform: rotate(90deg) !important;
-  width: min(86dvh, 560px) !important;
-  max-width: 86dvh !important;
-  max-height: min(88vw, 370px) !important;
+/* ===== v9.4.3: 横画面モード時のモーダル・切替ポップオーバー完全修正 & 3枚目風カード ===== */
+.landscape-overlay .settings-modal {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  align-items: center;
+  justify-content: center;
 }
 
+.landscape-overlay .settings-modal .settings-card,
+.settings-modal.is-landscape .settings-card,
 .landscape-overlay.is-os-landscape .settings-modal.is-landscape .settings-card {
   transform: none !important;
-  width: min(560px, 90vw) !important;
-  max-width: 90vw !important;
-  max-height: calc(100dvh - 32px) !important;
+  width: min(560px, 92%) !important;
+  max-width: 92% !important;
+  max-height: calc(100% - 24px) !important;
+  margin: 0 auto !important;
 }
 
-.player-container.is-landscape .following-switcher-popover {
+.player-container.is-landscape .following-switcher-popover,
+.landscape-overlay .following-switcher-popover {
   top: 56px;
-  right: 64px;
-  width: min(290px, calc(100% - 104px));
-  max-height: min(64%, 270px);
-  z-index: 120;
+  right: 68px;
+  width: min(300px, calc(100% - 112px));
+  max-height: min(68%, 290px);
+  z-index: 250;
   pointer-events: auto;
+}
+
+.switcher-item-btn {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.stream-thumb-wrap {
+  flex: 0 0 156px;
 }
 
 .stream-thumb-fallback {
@@ -1235,10 +1251,10 @@ button {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  background: linear-gradient(135deg, #271b3b 0%, #18181f 100%);
+  background: linear-gradient(135deg, #2b1d42 0%, #16161d 100%);
   color: var(--accent-light);
   font-weight: 800;
-  font-size: 0.88rem;
+  font-size: 0.9rem;
 }
 
 .stream-thumb-fallback-sub {
@@ -1255,10 +1271,10 @@ button {
 }
 
 .stream-meta-pill {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: #2c2c34;
   color: #e4e4ec;
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 600;
 }

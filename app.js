@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.2";
+const APP_VERSION = "v9.4.3";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1033,7 +1033,8 @@ async function renderFollowingSwitcher({ force = false } = {}) {
     sub.textContent = s.game_name ? `${s.game_name}・${s.title || ""}` : (s.title || "配信へ切替");
     btn.appendChild(top);
     btn.appendChild(sub);
-    btn.addEventListener("click", (e) => {
+    const handleSelect = (e) => {
+      e.preventDefault();
       e.stopPropagation();
       switchChannelSeamless(login, {
         displayName: s.user_name || login,
@@ -1041,7 +1042,8 @@ async function renderFollowingSwitcher({ force = false } = {}) {
           ? "Twitch Custom Player"
           : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
       });
-    });
+    };
+    btn.addEventListener("click", handleSelect);
     followingSwitcherList.appendChild(btn);
   }
 }
@@ -1065,7 +1067,10 @@ async function switchChannelSeamless(channelRaw, meta = {}) {
   playerChannelSub.textContent = meta.subText || "Twitch Custom Player";
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
   if (settings.clearOnSwitch !== false) clearAllDanmaku();
-  await loadChannel(ch);
+  currentChannel = "";
+  activePlayerChannel = "";
+  activeChatChannel = "";
+  await loadChannel(ch, { forceReload: true });
   if (keepLandscape && !isLandscape) {
     enterLandscape();
   } else if (isLandscape) {
@@ -1797,8 +1802,7 @@ function openSettingsModal(initialView = "main") {
   } else if (!isLandscape && settingsModal.parentElement !== document.body) {
     document.body.appendChild(settingsModal);
   }
-  const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
-  settingsModal.classList.toggle("is-landscape", Boolean(isLandscape && !osIsLandscape));
+  settingsModal.classList.remove("is-landscape");
   settingsModal.hidden = false;
   clearTimeout(addonAutoHideTimer);
 }
