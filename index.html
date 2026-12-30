@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v6.9-dev</span>
+          <span id="app-version-badge" class="version-badge">v6.9-dev-advanced-diagnostics</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -202,14 +202,14 @@
           <span class="menu-row-value"><span id="summary-danmaku">ON</span> ›</span>
         </button>
 
+        <button id="nav-diagnostics-btn" type="button" class="menu-row-btn">
+          <span>詳細な再生環境診断</span>
+          <span class="menu-row-value">調査 ›</span>
+        </button>
+
         <button id="reload-stream-btn" type="button" class="menu-row-btn">
           <span>ストリーム再接続（遅延リセット試行）</span>
           <span class="menu-row-value">再読込 ↻</span>
-        </button>
-
-        <button id="nav-diagnostics-btn" type="button" class="menu-row-btn">
-          <span>再生環境診断</span>
-          <span class="menu-row-value">調査・コピー ›</span>
         </button>
 
         <p class="setting-note">
@@ -218,14 +218,13 @@
       </div>
 
       <div id="settings-view-diagnostics" class="settings-view" hidden>
-        <p class="setting-note">端末・ブラウザ・Twitch Player SDKの状態を調べます。取得できない情報は「取得不可」と表示します。アクセストークンなどの秘密情報はコピーしません。</p>
-        <button id="run-diagnostics-btn" type="button" class="menu-row-btn">
-          <span>診断を実行</span>
-          <span class="menu-row-value">↻</span>
-        </button>
-        <pre id="diagnostics-output" class="diagnostics-output">「診断を実行」を押してください。</pre>
-        <button id="copy-diagnostics-btn" type="button" class="primary-btn" disabled>診断結果をコピー</button>
-        <p id="diagnostics-copy-status" class="setting-note" aria-live="polite">診断結果をコピーして送ってください。</p>
+        <div class="diagnostics-actions">
+          <button id="run-diagnostics-btn" type="button" class="primary-btn">詳細診断を実行（約8秒）</button>
+          <button id="copy-diagnostics-btn" type="button" class="secondary-btn" disabled>診断結果をコピー</button>
+        </div>
+        <p class="setting-note">再生中に実行すると精度が上がります。取得できる範囲でブラウザ・メディアAPI・Twitch SDK・再生統計・通信状況を調べます。Twitch iframe内部の情報はブラウザの同一オリジン制限により取得できない場合があります。</p>
+        <div id="diagnostics-status" class="diagnostics-status">まだ診断していません。</div>
+        <pre id="diagnostics-output" class="diagnostics-output">ここに診断結果が表示されます。</pre>
       </div>
 
       <div id="settings-view-quality" class="settings-view" hidden>
