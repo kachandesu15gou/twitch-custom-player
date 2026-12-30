@@ -1,11 +1,11 @@
 const PARENT_DOMAIN = window.location.hostname || "kachandesu15gou.github.io";
-const STORAGE_KEY = "tcp_danmaku_settings_v9";
-const STATS_STORAGE_KEY = "tcp_stats_overlay_v9";
+const STORAGE_KEY = "tcp_danmaku_settings_v92";
+const STATS_STORAGE_KEY = "tcp_stats_overlay_v92";
 const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.0.0";
+const APP_VERSION = "v9.2.0";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1357,93 +1357,147 @@ function buildDanmakuBody(text, emotes) {
   return body;
 }
 
-// ===== 注釈1ベース：段数計算・空き段選択・要素幅解放・長さ補正 =====
+// ===== 弾幕エンジン（PC/iOS疑似横画面共通・上から優先レーン・実時間rAF移動） =====
+let danmakuLanes = [];
+let danmakuLaneCount = 10;
+let danmakuStageWidth = 700;
+let danmakuStageHeight = 480;
+let activeDanmakuItems = new Set();
+let danmakuAnimRafId = null;
+let danmakuLastFrameTs = 0;
+let danmakuSeqCounter = 0;
+
+function getDanmakuStageRect() {
+  if (!danmakuLayer) return { width: 700, height: 480, left: 0, right: 700 };
+  const rect = danmakuLayer.getBoundingClientRect();
+  // CSS疑似横画面（rotate(90deg)）時は rect.width / rect.height が縦横入れ替わることがあるため
+  // clientWidth / clientHeight を優先し、フォールバックで rect を使う
+  const clientW = danmakuLayer.clientWidth || 0;
+  const clientH = danmakuLayer.clientHeight || 0;
+  const isRotated90 = isLandscape && !window.matchMedia("(orientation: landscape)").matches;
+
+  let width = clientW > 0 ? clientW : (isRotated90 ? rect.height : rect.width);
+  let height = clientH > 0 ? clientH : (isRotated90 ? rect.width : rect.height);
+  if (!Number.isFinite(width) || width < 100) width = window.innerWidth || 700;
+  if (!Number.isFinite(height) || height < 80) height = window.innerHeight || 480;
+  return { width, height, left: rect.left, right: rect.right };
+}
+
 function recalcDanmakuMetrics() {
   if (!danmakuLayer) return;
-  const rect = danmakuLayer.getBoundingClientRect();
-  danmakuContainerWidth = rect.width > 0 ? rect.width : (window.innerWidth || 700);
-  const containerHeight = rect.height > 0 ? rect.height : 480;
-  const density = Math.max(0, Math.min(3, Number(settings.density ?? 3)));
-  const percent = (density + 1) / 4;
-  const lhMult = Number(settings.lineHeight ?? 1.25);
-  const lineHeight = settings.size * lhMult;
-  const nextMax = Math.max(Math.floor((containerHeight / lineHeight) * percent), 1);
+  const { width, height } = getDanmakuStageRect();
+  danmakuStageWidth = width;
+  danmakuStageHeight = height;
 
-  maxStack = nextMax;
-  danmakuLayer.style.setProperty("--width", `${danmakuContainerWidth}px`);
+  const fontSize = Math.max(12, Number(settings.size) || 24);
+  const lhMult = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  const laneHeight = fontSize * lhMult;
+  const density = Math.max(0, Math.min(3, Number(settings.density ?? 3)));
+  const usableRatio = (density + 1) / 4;
+
+  const nextCount = Math.max(1, Math.floor((height * usableRatio) / laneHeight));
+  danmakuLaneCount = nextCount;
+  danmakuLayer.style.setProperty("--width", `${width}px`);
   danmakuLayer.style.setProperty("--line-height-em", `${lhMult}em`);
 
-  if (stackCounts.length < maxStack) {
-    while (stackCounts.length < maxStack) stackCounts.push(0);
-  } else if (stackCounts.length > maxStack) {
-    stackCounts = stackCounts.slice(0, maxStack);
+  if (danmakuLanes.length < nextCount) {
+    while (danmakuLanes.length < nextCount) {
+      danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0 });
+    }
+  } else if (danmakuLanes.length > nextCount) {
+    danmakuLanes = danmakuLanes.slice(0, nextCount);
   }
 }
 
-function getProperStack() {
-  if (stackCounts.length !== maxStack) recalcDanmakuMetrics();
-  // 1. 使用中0の段を優先
-  for (let i = 0; i < stackCounts.length; i++) {
-    if ((stackCounts[i] || 0) === 0) {
-      stackCounts[i] = 1;
+function pickDanmakuLane(itemWidth, speedPxPerSec, nowMs) {
+  if (danmakuLanes.length !== danmakuLaneCount) recalcDanmakuMetrics();
+  const minGapPx = Math.max(28, (Number(settings.size) || 24) * 1.15);
+  const stageW = danmakuStageWidth;
+
+  // 1. 上（0）から順に「今の弾幕が追いつかないか」をチェックして最上段を選ぶ
+  for (let i = 0; i < danmakuLanes.length; i++) {
+    const lane = danmakuLanes[i];
+    if (nowMs >= lane.freeAt) {
       return i;
     }
   }
-  // 2. 全段使用中なら最小カウントの段
-  let minIdx = 0;
-  let minVal = stackCounts[0] || 0;
-  for (let i = 1; i < stackCounts.length; i++) {
-    const v = stackCounts[i] || 0;
-    if (v < minVal) { minVal = v; minIdx = i; }
+
+  // 2. どこも空いていない場合、前弾幕より遅い弾幕が同じ段に入ると重なるので、
+  //    「追いつきにくい段（最下段に近い空き待ち最小）」をフォールバックで選ぶ
+  let bestIdx = danmakuLanes.length - 1;
+  let bestFreeAt = Infinity;
+  for (let i = 0; i < danmakuLanes.length; i++) {
+    const lane = danmakuLanes[i];
+    if (lane.lastSpeed > 0 && speedPxPerSec > lane.lastSpeed) {
+      // 速い弾幕は少し余裕が必要
+      const adjusted = lane.freeAt + minGapPx / Math.max(60, lane.lastSpeed);
+      if (adjusted < bestFreeAt) {
+        bestFreeAt = adjusted;
+        bestIdx = i;
+      }
+    } else if (lane.freeAt < bestFreeAt) {
+      bestFreeAt = lane.freeAt;
+      bestIdx = i;
+    }
   }
-  stackCounts[minIdx] = minVal + 1;
-  return minIdx;
+  return bestIdx;
 }
 
-function releaseStack(stackIdx) {
-  if (stackIdx >= 0 && stackIdx < stackCounts.length) {
-    stackCounts[stackIdx] = Math.max(0, (stackCounts[stackIdx] || 0) - 1);
-  }
-}
+function ensureDanmakuLoop() {
+  if (danmakuAnimRafId !== null) return;
+  danmakuLastFrameTs = performance.now();
 
-function startDanmakuTrackerLoop() {
-  if (danmakuRafId !== null) return;
-  const tick = () => {
-    if (!isLandscape || activeDanmakuTrackers.size === 0) {
-      danmakuRafId = null;
+  const step = (now) => {
+    if (!isLandscape || activeDanmakuItems.size === 0) {
+      danmakuAnimRafId = null;
       return;
     }
-    const containerRight = danmakuLayer.getBoundingClientRect().right;
-    for (const tracker of Array.from(activeDanmakuTrackers)) {
-      if (!tracker.el.isConnected) {
-        if (!tracker.released) { releaseStack(tracker.stack); tracker.released = true; }
-        activeDanmakuTrackers.delete(tracker);
+    const dtSec = Math.min(0.05, Math.max(0, (now - danmakuLastFrameTs) / 1000));
+    danmakuLastFrameTs = now;
+
+    const stageW = danmakuStageWidth;
+    for (const item of Array.from(activeDanmakuItems)) {
+      if (!item.el.isConnected) {
+        activeDanmakuItems.delete(item);
         continue;
       }
-      if (!tracker.released) {
-        const rect = tracker.el.getBoundingClientRect();
-        // 弾幕右端がコンテナ右端より十分内側へ入ったら同段を再利用可能にする
-        if (containerRight >= rect.right + 120) {
-          releaseStack(tracker.stack);
-          tracker.released = true;
-          activeDanmakuTrackers.delete(tracker);
-        }
+      // 速度カーブ（curve選択時は中盤少し速く、端で緩やか）
+      let speedFactor = 1;
+      if (item.easing === "curve") {
+        const totalDist = stageW + item.width;
+        const progress = totalDist > 0 ? Math.min(1, Math.max(0, (stageW - item.x) / totalDist)) : 0;
+        speedFactor = 0.72 + 0.56 * Math.sin(progress * Math.PI);
+      }
+
+      item.x -= item.speedPxPerSec * speedFactor * dtSec;
+      item.el.style.transform = `translate3d(${item.x.toFixed(1)}px, 0, 0)`;
+
+      // 完全に左端から抜けたか、安全上限を超えたら削除
+      if (item.x <= -item.width - 24 || (now - item.createdAt) > item.maxLifeMs) {
+        item.el.remove();
+        activeDanmakuItems.delete(item);
       }
     }
-    if (activeDanmakuTrackers.size > 0) {
-      danmakuRafId = requestAnimationFrame(tick);
+
+    if (activeDanmakuItems.size > 0) {
+      danmakuAnimRafId = requestAnimationFrame(step);
     } else {
-      danmakuRafId = null;
+      danmakuAnimRafId = null;
     }
   };
-  danmakuRafId = requestAnimationFrame(tick);
+
+  danmakuAnimRafId = requestAnimationFrame(step);
 }
 
 function clearAllDanmaku() {
   if (danmakuLayer) danmakuLayer.innerHTML = "";
-  activeDanmakuTrackers.clear();
-  stackCounts = new Array(Math.max(1, maxStack)).fill(0);
-  if (danmakuRafId !== null) { cancelAnimationFrame(danmakuRafId); danmakuRafId = null; }
+  activeDanmakuItems.clear();
+  danmakuLanes = [];
+  recalcDanmakuMetrics();
+  if (danmakuAnimRafId !== null) {
+    cancelAnimationFrame(danmakuAnimRafId);
+    danmakuAnimRafId = null;
+  }
 }
 
 function isOverMaxChars(text) {
@@ -1456,7 +1510,6 @@ function isBlockedByNG(text) {
   const tokens = settings.ngWords.split(",").map((w) => w.trim()).filter(Boolean);
   const lower = text.toLowerCase();
   for (const tok of tokens) {
-    // /pattern/flags 形式なら正規表現判定
     if (tok.startsWith("/") && tok.lastIndexOf("/") > 0) {
       const lastSlash = tok.lastIndexOf("/");
       const pattern = tok.slice(1, lastSlash);
@@ -1465,9 +1518,7 @@ function isBlockedByNG(text) {
         const re = new RegExp(pattern, flags);
         if (re.test(text)) return true;
         continue;
-      } catch {
-        // 不正な正規表現は通常部分一致にフォールバック
-      }
+      } catch {}
     }
     if (lower.includes(tok.toLowerCase())) return true;
   }
@@ -1475,25 +1526,25 @@ function isBlockedByNG(text) {
 }
 
 function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}) {
-  if (!isLandscape || !settings.enabled || !text) return;
+  if (!isLandscape || !settings.enabled || !text || !danmakuLayer) return;
   if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return;
 
   recalcDanmakuMetrics();
-  const stack = getProperStack();
+  const stageW = danmakuStageWidth;
+  const baseDuration = Math.max(2, Math.min(20, Number(settings.speed) || 7));
+  const fontSize = Math.max(12, Number(settings.size) || 24);
+  const lhMult = Math.max(1.0, Number(settings.lineHeight) || 1.25);
 
   const el = document.createElement("div");
   el.className = "danmaku-item";
+  el.dataset.seq = String(++danmakuSeqCounter);
   if (settings.shadow) el.classList.add("has-shadow");
   if (settings.stroke) el.classList.add("has-stroke");
 
-  el.dataset.stack = String(stack);
-  el.style.setProperty("--stack", String(stack));
-  el.style.setProperty("--duration", String(settings.speed));
   el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`);
   el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
-  el.style.setProperty("--danmaku-easing", settings.easing === "curve" ? "cubic-bezier(0.19, 0.34, 0.86, 0.71)" : "linear");
-
-  el.style.fontSize = `${settings.size}px`;
+  el.style.fontSize = `${fontSize}px`;
+  el.style.lineHeight = `${lhMult}`;
   el.style.fontWeight = String(settings.fontWeight || "700");
   el.style.fontFamily = FONT_STACKS[settings.fontFamily] || FONT_STACKS.system;
   el.style.opacity = `${(settings.opacity ?? 85) / 100}`;
@@ -1509,31 +1560,50 @@ function spawnDanmaku(text, emotes = [], { username = "", color = "", bypassLimi
 
   const bodyEl = buildDanmakuBody(text, emotes);
   el.appendChild(bodyEl);
+
+  // 画面外で幅を正確に測る（iOS回転時のクリップ・折り返し防止）
+  el.style.left = "0px";
+  el.style.top = "0px";
+  el.style.right = "auto";
+  el.style.transform = `translate3d(${stageW}px, 0, 0)`;
+  el.style.visibility = "hidden";
   danmakuLayer.appendChild(el);
 
-  // 本文幅を測定して --length を設定（長さ補正モード時のみ）
-  const bodyWidth = bodyEl.getBoundingClientRect().width || 0;
-  const lengthRatio = settings.timingMode === "fixed"
-    ? 0
-    : (danmakuContainerWidth > 0 ? bodyWidth / danmakuContainerWidth : 0);
-  el.style.setProperty("--length", lengthRatio.toFixed(3));
+  const measuredWidth = Math.max(40, el.offsetWidth || el.getBoundingClientRect().width || 120);
 
-  const tracker = { el, stack, released: false };
-  activeDanmakuTrackers.add(tracker);
-  startDanmakuTrackerLoop();
+  // 基準速度（例: 7秒で画面幅を通過）を基本とし、長文補正モード時はわずかにだけ余裕を持たせる
+  const lengthRatio = settings.timingMode === "fixed" ? 0 : Math.min(0.45, measuredWidth / Math.max(300, stageW * 2.2));
+  const durationSec = baseDuration * (1 + lengthRatio);
+  const totalDistance = stageW + measuredWidth;
+  const speedPxPerSec = totalDistance / durationSec;
 
-  let removed = false;
-  const cleanup = () => {
-    if (removed) return;
-    removed = true;
-    clearTimeout(safetyTimer);
-    if (!tracker.released) { releaseStack(stack); tracker.released = true; }
-    activeDanmakuTrackers.delete(tracker);
-    if (el.isConnected) el.remove();
+  const nowMs = performance.now();
+  const laneIdx = pickDanmakuLane(measuredWidth, speedPxPerSec, nowMs);
+  const topPx = Math.round(laneIdx * fontSize * lhMult);
+
+  // レーン占有時間：尾部が右端から完全に抜ける＋安全マージン
+  const minGapPx = Math.max(36, fontSize * 1.4);
+  const tailClearSec = (measuredWidth + minGapPx) / Math.max(40, speedPxPerSec);
+  const lane = danmakuLanes[laneIdx] || { freeAt: 0, lastSpeed: 0, lastWidth: 0 };
+  lane.freeAt = nowMs + tailClearSec * 1000;
+  lane.lastSpeed = speedPxPerSec;
+  lane.lastWidth = measuredWidth;
+  danmakuLanes[laneIdx] = lane;
+
+  el.style.top = `${topPx}px`;
+  el.style.visibility = "visible";
+
+  const item = {
+    el,
+    x: stageW,
+    width: measuredWidth,
+    speedPxPerSec,
+    easing: settings.easing === "curve" ? "curve" : "linear",
+    createdAt: nowMs,
+    maxLifeMs: Math.ceil((durationSec + 4) * 1000)
   };
-  const maxMs = Math.ceil((Number(settings.speed) * (lengthRatio + 1) + 3) * 1000);
-  const safetyTimer = setTimeout(cleanup, maxMs);
-  el.addEventListener("animationend", cleanup, { once: true });
+  activeDanmakuItems.add(item);
+  ensureDanmakuLoop();
 }
 
 // ===== 匿名IRC接続 =====

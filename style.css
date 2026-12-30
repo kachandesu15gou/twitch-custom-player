@@ -936,21 +936,19 @@ button {
 .danmaku-item {
   position: absolute;
   top: 0;
-  right: 0;
+  left: 0;
   width: max-content;
+  max-width: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   white-space: nowrap;
+  flex-shrink: 0;
   font-weight: 700;
   color: #fff;
-  line-height: 1.2;
-  margin-top: calc(var(--stack, 0) * var(--line-height-em, 1.25em));
+  line-height: 1.25;
   will-change: transform;
-  animation-name: danmaku-move-default;
-  animation-timing-function: var(--danmaku-easing, linear);
-  animation-duration: calc(var(--duration, 7) * (var(--length, 0) + 1) * 1s);
-  animation-fill-mode: forwards;
+  transform: translate3d(100vw, 0, 0);
   pointer-events: none;
 }
 
@@ -989,11 +987,7 @@ button {
   -webkit-user-drag: none;
 }
 
-@keyframes danmaku-move-default {
-  0% {
-    transform: translate3d(100%, 0, 0);
-  }
-  100% {
+100% {
     transform: translate3d(calc(var(--width, 100vw) * -1), 0, 0);
   }
 }
