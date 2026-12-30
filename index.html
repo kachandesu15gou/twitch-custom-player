@@ -9,7 +9,7 @@
 <body>
   <div id="app" class="app">
     <header class="topbar">
-      <div class="brand">TCP v5.0</div>
+      <div class="brand">TCP v5.1</div>
       <form id="channel-form" class="channel-form">
         <input
           id="channel-input"
@@ -31,29 +31,22 @@
           チャンネル名を入力して「再生」を押してください。
         </div>
 
-        <!-- Twitchプレイヤー本体＋情報オーバーレイ＋弾幕＋自作クリアガラスHUD -->
         <div id="player-container" class="player-container">
           <div id="twitch-player" class="player-box"></div>
 
-          <!-- 画面上部：リアルタイム情報オーバーレイ -->
           <div id="stats-overlay" class="stats-overlay glass-pill" hidden></div>
 
-          <!-- 音声ロック解除バナー（iOS自動再生ブロック時のみ表示） -->
           <button id="audio-unlock-btn" type="button" class="glass-btn audio-unlock-btn" hidden>
             🔇 音ありにする（タップ）
           </button>
 
-          <!-- 弾幕レイヤー -->
           <div id="danmaku-layer" class="danmaku-layer"></div>
 
-          <!-- 自作クリアガラスHUDオーバーレイ -->
           <div id="custom-hud" class="custom-hud" aria-label="プレイヤー操作">
-            <!-- 中央：再生 / 一時停止 -->
             <button id="hud-play-btn" type="button" class="glass-btn hud-center-btn" aria-label="再生・停止">
               <span id="hud-play-icon">❚❚</span>
             </button>
 
-            <!-- 右下：弾幕 / 設定 / 全画面 -->
             <div class="hud-right-stack">
               <button id="hud-danmaku-btn" type="button" class="glass-btn hud-stack-btn is-active" aria-label="弾幕ON/OFF">
                 弾
@@ -67,7 +60,6 @@
             </div>
           </div>
 
-          <!-- 「元のTwitch UIモード」中だけ右上に小さく出る解除ボタン -->
           <button id="restore-custom-ui-btn" type="button" class="glass-btn restore-ui-btn" hidden>
             自作UIに戻す
           </button>
@@ -85,14 +77,12 @@
     <p id="status-msg" class="status-msg">待機中</p>
   </div>
 
-  <!-- 疑似横画面（全画面）オーバーレイ -->
   <div id="landscape-overlay" class="landscape-overlay" hidden>
     <div id="landscape-stage" class="landscape-stage">
       <div id="landscape-player-slot" class="landscape-player-slot"></div>
     </div>
   </div>
 
-  <!-- 階層付き 設定モーダル -->
   <div id="settings-modal" class="settings-modal" hidden>
     <div class="settings-card glass-panel">
       <div class="settings-header">
@@ -103,7 +93,6 @@
         <button id="close-settings-btn" type="button" class="ghost-btn small-btn">閉じる</button>
       </div>
 
-      <!-- メイン階層 -->
       <div id="settings-view-main" class="settings-view">
         <button id="nav-quality-btn" type="button" class="menu-row-btn">
           <span>画質選択</span>
@@ -130,7 +119,6 @@
         </p>
       </div>
 
-      <!-- 画質選択階層 -->
       <div id="settings-view-quality" class="settings-view" hidden>
         <div id="quality-list" class="quality-list"></div>
         <p class="setting-note">
@@ -138,7 +126,6 @@
         </p>
       </div>
 
-      <!-- 情報オーバーレイ階層 -->
       <div id="settings-view-stats" class="settings-view" hidden>
         <div class="setting-body">
           <div class="setting-row-inline">
@@ -205,7 +192,6 @@
         </div>
       </div>
 
-      <!-- 弾幕設定階層 -->
       <div id="settings-view-danmaku" class="settings-view" hidden>
         <div class="setting-body">
           <div class="setting-row-inline">
@@ -260,7 +246,8 @@
     </div>
   </div>
 
-  <script src="https://player.twitch.tv/js/embed/v1.js"></script>
+  <!-- Twitch Embed API（読み込み失敗時もアプリ初期化を止めない） -->
+  <script src="https://player.twitch.tv/js/embed/v1.js" onerror="window.__TWITCH_SDK_FAILED__ = true;"></script>
   <script src="app.js"></script>
 </body>
 </html>

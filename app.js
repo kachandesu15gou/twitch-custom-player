@@ -89,6 +89,8 @@ const statInputs = {
 };
 
 let twitchPlayer = null;
+let playerReady = false;
+let pendingChannel = "";
 let currentChannel = "";
 let currentRoomId = "";
 let isLandscape = false;
@@ -103,11 +105,9 @@ let statsIntervalId = null;
 let unmuteRetryTimers = [];
 let audioUnlockedByUser = false;
 
-/* 直近の正常値キャッシュ（異常値・未取得時の表示崩れ防止） */
 let lastValidFps = null;
 let lastValidLatency = null;
 
-/* 外部スタンプ辞書（name -> url） */
 let thirdPartyEmotes = new Map();
 let thirdPartyLoadedRoomId = "";
 
@@ -138,12 +138,23 @@ const defaultStatsSettings = {
   clock: false
 };
 
-let settings = loadSettings();
-let statsSettings = loadStatsSettings();
+function safeStorageGet(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key, val) {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch {}
+}
 
 function loadSettings() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = safeStorageGet(STORAGE_KEY);
     if (!raw) return { ...defaultSettings };
     return { ...defaultSettings, ...JSON.parse(raw) };
   } catch {
@@ -153,9 +164,9 @@ function loadSettings() {
 
 function loadStatsSettings() {
   try {
-    const raw = localStorage.getItem(STATS_STORAGE_KEY);
+    const raw = safeStorageGet(STATS_STORAGE_KEY);
     if (!raw) {
-      const legacy = localStorage.getItem("tcp_stats_overlay_v1");
+      const legacy = safeStorageGet("tcp_stats_overlay_v1");
       if (legacy) return { ...defaultStatsSettings, ...JSON.parse(legacy) };
       return { ...defaultStatsSettings };
     }
@@ -164,6 +175,9 @@ function loadStatsSettings() {
     return { ...defaultStatsSettings };
   }
 }
+
+let settings = loadSettings();
+let statsSettings = loadStatsSettings();
 
 function saveSettings() {
   settings = {
@@ -176,7 +190,7 @@ function saveSettings() {
     thirdPartyEmotes: optThirdParty.checked,
     ngWords: optNg.value.trim()
   };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI();
   if (!settings.enabled) {
     danmakuLayer.innerHTML = "";
@@ -190,7 +204,7 @@ function saveStatsSettings() {
       statsSettings[key] = statInputs[key].checked;
     }
   }
-  localStorage.setItem(STATS_STORAGE_KEY, JSON.stringify(statsSettings));
+  safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings));
   syncStatsUI();
   updateStatsOverlay();
 }
@@ -227,18 +241,17 @@ function syncStatsUI() {
 }
 
 function setStatus(text) {
-  statusMsg.textContent = text;
+  if (statusMsg) statusMsg.textContent = text;
 }
 
 function normalizeChannel(raw) {
-  return raw
+  return String(raw || "")
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\/(www\.)?twitch\.tv\//, "")
     .replace(/[/?#].*$/, "");
 }
 
-/* リアルタイム情報オーバーレイ更新（異常値サニタイズ＋--非表示対応） */
 function updateStatsOverlay() {
   if (!statsSettings.enabled) {
     statsOverlay.hidden = true;
@@ -247,7 +260,7 @@ function updateStatsOverlay() {
 
   let stats = {};
   let quality = "auto";
-  if (twitchPlayer) {
+  if (twitchPlayer && playerReady) {
     try {
       if (typeof twitchPlayer.getPlaybackStats === "function") {
         stats = twitchPlayer.getPlaybackStats() || {};
@@ -280,13 +293,11 @@ function updateStatsOverlay() {
   }
 
   if (statsSettings.latency) {
-    // Twitch APIのhlsLatencyBroadcasterが異常値（epoch秒や120秒超）を返すケースを除外
     const rawLat = Number(stats.hlsLatencyBroadcaster);
     if (Number.isFinite(rawLat) && rawLat >= 0 && rawLat <= 120) {
       lastValidLatency = rawLat.toFixed(1);
     }
-    const latText = lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--";
-    pushStat(true, latText);
+    pushStat(true, lastValidLatency !== null ? `遅延:${lastValidLatency}s` : "--");
   }
 
   if (statsSettings.buffer) {
@@ -337,7 +348,6 @@ function startStatsLoop() {
   statsIntervalId = setInterval(updateStatsOverlay, 1000);
 }
 
-/* HUD表示 / 自動非表示 */
 function showHud(autoHide = true) {
   if (isNativeUiMode) return;
   isHudVisible = true;
@@ -364,7 +374,6 @@ function toggleHud() {
   }
 }
 
-/* 元のTwitch UIモード切替 */
 function setNativeUiMode(enabled) {
   isNativeUiMode = enabled;
   playerContainer.classList.toggle("is-native-ui", enabled);
@@ -381,26 +390,24 @@ function setNativeUiMode(enabled) {
   }
 }
 
-/* プレイヤー状態のアイコン更新 */
 function syncPlayerStateIcons() {
-  if (twitchPlayer) {
+  if (twitchPlayer && playerReady) {
     try {
       if (typeof twitchPlayer.isPaused === "function") {
-        isPausedState = twitchPlayer.isPaused();
+        isPausedState = Boolean(twitchPlayer.isPaused());
       }
     } catch {}
   }
   hudPlayIcon.textContent = isPausedState ? "▶" : "❚❚";
 }
 
-/* 音あり強制＆iOSブロック検知 */
 function clearUnmuteRetries() {
   for (const t of unmuteRetryTimers) clearTimeout(t);
   unmuteRetryTimers = [];
 }
 
 function isPlayerMuted() {
-  if (!twitchPlayer) return true;
+  if (!twitchPlayer || !playerReady) return false;
   try {
     if (typeof twitchPlayer.getMuted === "function") {
       return Boolean(twitchPlayer.getMuted());
@@ -410,25 +417,18 @@ function isPlayerMuted() {
 }
 
 function ensureUnmuted(fromUserGesture = false) {
-  if (!twitchPlayer) return;
-  if (fromUserGesture) {
-    audioUnlockedByUser = true;
-  }
+  if (!twitchPlayer || !playerReady) return;
+  if (fromUserGesture) audioUnlockedByUser = true;
   try {
-    if (typeof twitchPlayer.setMuted === "function") {
-      twitchPlayer.setMuted(false);
-    }
-    if (typeof twitchPlayer.setVolume === "function") {
-      twitchPlayer.setVolume(1);
-    }
+    if (typeof twitchPlayer.setMuted === "function") twitchPlayer.setMuted(false);
+    if (typeof twitchPlayer.setVolume === "function") twitchPlayer.setVolume(1);
   } catch {}
 
   if (fromUserGesture) {
     clearUnmuteRetries();
-    const delays = [150, 500, 1200, 2500];
-    for (const d of delays) {
+    for (const d of [150, 500, 1200, 2500]) {
       const id = setTimeout(() => {
-        if (!twitchPlayer) return;
+        if (!twitchPlayer || !playerReady) return;
         try {
           if (typeof twitchPlayer.setMuted === "function") twitchPlayer.setMuted(false);
           if (typeof twitchPlayer.setVolume === "function") twitchPlayer.setVolume(1);
@@ -444,8 +444,88 @@ function ensureUnmuted(fromUserGesture = false) {
   }, 300);
 }
 
-/* チャンネル読み込み */
-function loadChannel(rawChannel, fromUserGesture = false) {
+/* Twitch SDK 読み込み待機（最大6秒） */
+function waitForTwitchSdk(timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    if (typeof window.Twitch !== "undefined" && window.Twitch.Player) {
+      resolve(true);
+      return;
+    }
+    if (window.__TWITCH_SDK_FAILED__) {
+      resolve(false);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (typeof window.Twitch !== "undefined" && window.Twitch.Player) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (window.__TWITCH_SDK_FAILED__ || Date.now() - start >= timeoutMs) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 150);
+  });
+}
+
+function buildDirectChatFallback(channel) {
+  const parents = [PARENT_DOMAIN];
+  if (PARENT_DOMAIN !== "localhost") parents.push("localhost");
+  const parentParams = parents.map((p) => `parent=${encodeURIComponent(p)}`).join("&");
+  return `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?${parentParams}&darkpopout`;
+}
+
+function createTwitchPlayerInstance(channel, fromUserGesture) {
+  playerReady = false;
+  playerBox.innerHTML = "";
+
+  const parentList = [PARENT_DOMAIN];
+  twitchPlayer = new window.Twitch.Player("twitch-player", {
+    width: "100%",
+    height: "100%",
+    channel,
+    parent: parentList,
+    autoplay: true,
+    muted: false
+  });
+
+  twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
+    playerReady = true;
+    ensureUnmuted(audioUnlockedByUser || fromUserGesture);
+    try {
+      twitchPlayer.play();
+    } catch {}
+    if (pendingChannel && pendingChannel !== channel) {
+      const next = pendingChannel;
+      pendingChannel = "";
+      try {
+        twitchPlayer.setChannel(next);
+      } catch {}
+    }
+    syncPlayerStateIcons();
+    refreshQualitySummary();
+    updateStatsOverlay();
+    setStatus(`「${currentChannel}」再生準備OK`);
+  });
+
+  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => {
+    playerReady = true;
+    isPausedState = false;
+    ensureUnmuted(audioUnlockedByUser);
+    syncPlayerStateIcons();
+  });
+
+  twitchPlayer.addEventListener(window.Twitch.Player.PAUSE, () => {
+    isPausedState = true;
+    syncPlayerStateIcons();
+  });
+
+  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => {
+    setStatus(`「${currentChannel}」は現在オフラインです。`);
+  });
+}
+
+async function loadChannel(rawChannel, fromUserGesture = false) {
   const channel = normalizeChannel(rawChannel);
   if (!channel) {
     setStatus("チャンネル名を入力してください。");
@@ -466,59 +546,31 @@ function loadChannel(rawChannel, fromUserGesture = false) {
   playerPlaceholder.classList.add("is-hidden");
   chatPlaceholder.classList.add("is-hidden");
 
-  chatFrame.src = `https://www.twitch.tv/embed/${encodeURIComponent(channel)}/chat?parent=${encodeURIComponent(PARENT_DOMAIN)}&darkpopout`;
+  chatFrame.src = buildDirectChatFallback(channel);
   setStatus(`「${channel}」を読み込み中...`);
 
-  if (typeof Twitch === "undefined" || !Twitch.Player) {
-    setStatus("Twitchプレイヤーの読み込みに失敗しました。再読み込みしてください。");
+  const sdkOk = await waitForTwitchSdk(6000);
+  if (!sdkOk) {
+    setStatus("Twitch SDKの読み込みに失敗（通信/拡張機能を確認して再試行）");
     return;
   }
 
-  if (twitchPlayer && typeof twitchPlayer.setChannel === "function") {
-    twitchPlayer.setChannel(channel);
-    ensureUnmuted(fromUserGesture);
+  if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
     try {
+      twitchPlayer.setChannel(channel);
+      ensureUnmuted(fromUserGesture);
       twitchPlayer.play();
-    } catch {}
-    isPausedState = false;
-    syncPlayerStateIcons();
-    setStatus(`「${channel}」へ切り替えました。`);
-  } else {
-    playerBox.innerHTML = "";
-    twitchPlayer = new Twitch.Player("twitch-player", {
-      width: "100%",
-      height: "100%",
-      channel,
-      parent: [PARENT_DOMAIN],
-      autoplay: true,
-      muted: false
-    });
-
-    twitchPlayer.addEventListener(Twitch.Player.READY, () => {
-      ensureUnmuted(audioUnlockedByUser || fromUserGesture);
-      try {
-        twitchPlayer.play();
-      } catch {}
-      syncPlayerStateIcons();
-      refreshQualitySummary();
-      updateStatsOverlay();
-      setStatus(`「${channel}」再生準備OK`);
-    });
-
-    twitchPlayer.addEventListener(Twitch.Player.PLAY, () => {
       isPausedState = false;
-      ensureUnmuted(audioUnlockedByUser);
       syncPlayerStateIcons();
-    });
-
-    twitchPlayer.addEventListener(Twitch.Player.PAUSE, () => {
-      isPausedState = true;
-      syncPlayerStateIcons();
-    });
-
-    twitchPlayer.addEventListener(Twitch.Player.OFFLINE, () => {
-      setStatus(`「${channel}」は現在オフラインです。`);
-    });
+      setStatus(`「${channel}」へ切り替えました。`);
+    } catch {
+      createTwitchPlayerInstance(channel, fromUserGesture);
+    }
+  } else if (twitchPlayer && !playerReady) {
+    pendingChannel = channel;
+    setStatus(`「${channel}」初期化待ち（完了後に自動切替）`);
+  } else {
+    createTwitchPlayerInstance(channel, fromUserGesture);
   }
 
   showHud(true);
@@ -536,7 +588,7 @@ function getQualityLabel(q) {
 }
 
 function refreshQualitySummary() {
-  if (!twitchPlayer || typeof twitchPlayer.getQuality !== "function") {
+  if (!twitchPlayer || !playerReady || typeof twitchPlayer.getQuality !== "function") {
     summaryQuality.textContent = "自動";
     return;
   }
@@ -553,7 +605,7 @@ function renderQualityList() {
   let qualities = [];
   let current = "auto";
 
-  if (twitchPlayer) {
+  if (twitchPlayer && playerReady) {
     try {
       if (typeof twitchPlayer.getQualities === "function") {
         qualities = twitchPlayer.getQualities() || [];
@@ -578,7 +630,7 @@ function renderQualityList() {
     btn.textContent = group === current ? `✓ ${label}` : label;
     btn.addEventListener("click", () => {
       try {
-        if (twitchPlayer && typeof twitchPlayer.setQuality === "function") {
+        if (twitchPlayer && playerReady && typeof twitchPlayer.setQuality === "function") {
           twitchPlayer.setQuality(group);
         }
         summaryQuality.textContent = label;
@@ -671,7 +723,6 @@ async function loadThirdPartyEmotes(roomId) {
   thirdPartyEmotes = map;
 }
 
-/* IRCタグ抽出 */
 function parseTagValue(tagsStr, key) {
   if (!tagsStr) return "";
   const re = new RegExp(`(?:^|;)${key}=([^;]*)`);
@@ -834,8 +885,7 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 
   ws.addEventListener("message", (event) => {
-    const lines = String(event.data).split("
-");
+    const lines = String(event.data).split("\r\n");
     for (const line of lines) {
       if (!line) continue;
       if (line.startsWith("PING ")) {
@@ -880,7 +930,6 @@ function connectIRC(channel, { showStatus = true } = {}) {
   });
 }
 
-/* モーダル階層制御 */
 function showSettingsView(viewName) {
   viewMain.hidden = viewName !== "main";
   viewQuality.hidden = viewName !== "quality";
@@ -920,7 +969,6 @@ function closeSettingsModal() {
   if (!isNativeUiMode) showHud(true);
 }
 
-/* 画面向きの同期（CSS疑似回転フォールバック維持） */
 function syncOrientationMode() {
   if (!isLandscape) {
     landscapeOverlay.classList.remove("is-os-landscape");
@@ -934,7 +982,6 @@ function syncOrientationMode() {
   }
 }
 
-/* 全画面（横画面）切替 */
 function enterLandscape() {
   const channel = normalizeChannel(input.value) || currentChannel;
   isLandscape = true;
@@ -967,7 +1014,6 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", syncOrientationMode);
 
-/* 長押しメニュー抑止 */
 document.addEventListener("contextmenu", (e) => {
   if (!isNativeUiMode && e.target.closest("#player-container, #landscape-overlay")) {
     e.preventDefault();
@@ -989,7 +1035,6 @@ audioUnlockBtn.addEventListener("click", (e) => {
   setStatus("音声アンロックを試行しました");
 });
 
-/* HUD背景タップで表示/非表示 */
 customHud.addEventListener("click", (e) => {
   if (e.target === customHud) {
     toggleHud();
@@ -1019,7 +1064,7 @@ hudPlayBtn.addEventListener("click", (e) => {
 hudDanmakuBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   settings.enabled = !settings.enabled;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI();
   updateStatsOverlay();
   if (!settings.enabled) {
