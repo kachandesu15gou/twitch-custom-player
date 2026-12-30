@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.5";
+const APP_VERSION = "v9.4.6";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -90,6 +90,7 @@ const hudMoreBtn = document.getElementById("hud-more-btn");
 const followingSwitcherPopover = document.getElementById("following-switcher-popover");
 const followingSwitcherList = document.getElementById("following-switcher-list");
 const switcherRefreshBtn = document.getElementById("switcher-refresh-btn");
+const switcherCloseBtn = document.getElementById("switcher-close-btn");
 
 const openSettingsBtn = document.getElementById("open-settings-btn");
 const closeSettingsBtn = document.getElementById("close-settings-btn");
@@ -353,14 +354,12 @@ function showLiveNotificationToast(stream) {
   });
 
   liveToastContainer.appendChild(toast);
-  // 次フレームでフェードイン
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
       toast.classList.add("is-show");
     });
   });
 
-  // 7秒後に自動消去
   setTimeout(dismiss, 7000);
 }
 
@@ -732,47 +731,13 @@ async function renderFollowingSwitcher({ force = false } = {}) {
 
     btn.appendChild(thumbWrap); btn.appendChild(meta);
 
-    // スクロール中の誤タップ／誤クリックを防止
-    let pointerStartX = 0;
-    let pointerStartY = 0;
-    let isPointerMoved = false;
-    let switchedOnce = false;
-    const MOVE_THRESHOLD = 10;
-
-    btn.addEventListener("pointerdown", (e) => {
-      pointerStartX = e.clientX;
-      pointerStartY = e.clientY;
-      isPointerMoved = false;
-    });
-
-    btn.addEventListener("pointermove", (e) => {
-      if (isPointerMoved) return;
-      const dx = Math.abs(e.clientX - pointerStartX);
-      const dy = Math.abs(e.clientY - pointerStartY);
-      if (dx > MOVE_THRESHOLD || dy > MOVE_THRESHOLD) {
-        isPointerMoved = true;
-      }
-    });
-
-    btn.addEventListener("pointercancel", () => {
-      isPointerMoved = true;
-    });
-
-    const handleSelect = (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (isPointerMoved || switchedOnce) {
-        isPointerMoved = false;
-        return;
-      }
-      switchedOnce = true;
-      setTimeout(() => { switchedOnce = false; }, 450);
       switchChannelSeamless(login, {
         displayName: s.user_name || login,
         subText: s.isFallback ? "Twitch Custom Player" : `${formatViewerCount(s.viewer_count)}人視聴中${s.game_name ? "・" + s.game_name : ""}`
       });
-    };
-
-    btn.addEventListener("click", handleSelect);
+    });
     followingSwitcherList.appendChild(btn);
   }
 }
@@ -781,6 +746,9 @@ async function toggleFollowingSwitcher() {
   if (!isLandscape) return;
   if (switcherOpen) { closeFollowingSwitcher(); showOverlayControls(true); return; }
   switcherOpen = true; clearTimeout(addonAutoHideTimer);
+  if (landscapeStage && followingSwitcherPopover.parentElement !== landscapeStage) {
+    landscapeStage.appendChild(followingSwitcherPopover);
+  }
   followingSwitcherPopover.hidden = false; followingSwitcherPopover.classList.remove("is-hidden");
   await renderFollowingSwitcher({ force: false });
 }
@@ -1122,6 +1090,7 @@ function enterLandscape() {
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
+  if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
   clearAllDanmaku(); disconnectIRC(); syncAddonVisibility(); showOverlayControls(false);
 }
@@ -1152,7 +1121,7 @@ document.addEventListener("contextmenu", (e) => { if (!isEditableTarget(e.target
 document.addEventListener("selectstart", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
 document.addEventListener("touchmove", (e) => {
   if (!isLandscape) return;
-  if (e.target?.closest("#settings-modal .settings-view, #following-switcher-list")) return;
+  if (e.target?.closest("#settings-modal .settings-view, #following-switcher-popover .switcher-list")) return;
   if (e.touches.length > 1 || !e.target.closest("#player-container")) e.preventDefault();
 }, { passive: false });
 
@@ -1167,6 +1136,7 @@ hudFullscreenBtn.addEventListener("click", (e) => { e.stopPropagation(); if (isL
 if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); toggleFollowingSwitcher(); });
 if (followingSwitcherPopover) followingSwitcherPopover.addEventListener("click", (e) => { e.stopPropagation(); });
 if (switcherRefreshBtn) switcherRefreshBtn.addEventListener("click", (e) => { e.stopPropagation(); renderFollowingSwitcher({ force: true }); });
+if (switcherCloseBtn) switcherCloseBtn.addEventListener("click", (e) => { e.stopPropagation(); closeFollowingSwitcher(); showOverlayControls(true); });
 if (hudPipBtn) { hudPipBtn.classList.add("is-pip-btn"); hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePictureInPicture(); showOverlayControls(true); }); }
 hudDanmakuBtn.addEventListener("click", (e) => {
   e.stopPropagation(); settings.enabled = !settings.enabled; safeStorageSet(STORAGE_KEY, JSON.stringify(settings));

@@ -652,7 +652,7 @@ button {
 .stats-overlay.is-no-blur { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .stats-overlay[hidden] { display: none !important; }
 
-/* ===== 配信開始通知トースト（写真の赤枠位置：右上） ===== */
+/* ===== 配信開始通知トースト（右上） ===== */
 .live-toast-container {
   position: absolute;
   top: 10px;
@@ -869,6 +869,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: hidden;
   pointer-events: auto;
 }
 
@@ -877,6 +878,13 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.switcher-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .switcher-title {
@@ -891,6 +899,7 @@ button {
   gap: 6px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
 }
 
 .switcher-item-btn {
@@ -906,7 +915,7 @@ button {
   align-items: flex-start;
   gap: 10px;
   cursor: pointer;
-  touch-action: pan-y;
+  flex-shrink: 0;
 }
 
 .switcher-item-btn.is-current {

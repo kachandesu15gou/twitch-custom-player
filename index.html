@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.4.5</span>
+          <span id="app-version-badge" class="version-badge">v9.4.6</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -151,7 +151,10 @@
             <div id="following-switcher-popover" class="following-switcher-popover glass-panel is-hidden" hidden>
               <div class="switcher-header">
                 <span class="switcher-title">フォロー中ライブ</span>
-                <button id="switcher-refresh-btn" type="button" class="ghost-btn small-btn">更新</button>
+                <div class="switcher-header-actions">
+                  <button id="switcher-refresh-btn" type="button" class="ghost-btn small-btn">更新</button>
+                  <button id="switcher-close-btn" type="button" class="ghost-btn small-btn">閉じる</button>
+                </div>
               </div>
               <div id="following-switcher-list" class="switcher-list"></div>
             </div>
