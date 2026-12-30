@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.4.1";
+const APP_VERSION = "v9.4.2";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -450,12 +450,25 @@ function createQuickChannelCard(loginName, noteText = "タップして再生") {
 
   const thumbWrap = document.createElement("div");
   thumbWrap.className = "stream-thumb-wrap";
-  thumbWrap.style.display = "flex";
-  thumbWrap.style.alignItems = "center";
-  thumbWrap.style.justifyContent = "center";
-  thumbWrap.style.color = "#bf94ff";
-  thumbWrap.style.fontWeight = "800";
-  thumbWrap.textContent = "LIVE";
+
+  const img = document.createElement("img");
+  img.className = "stream-thumb";
+  img.src = `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(loginName)}-320x180.jpg`;
+  img.alt = loginName;
+  img.loading = "lazy";
+
+  const fallback = document.createElement("div");
+  fallback.className = "stream-thumb-fallback";
+  fallback.hidden = true;
+  fallback.innerHTML = `<span>LIVE</span><span class="stream-thumb-fallback-sub">${loginName}</span>`;
+
+  img.addEventListener("error", () => {
+    img.hidden = true;
+    fallback.hidden = false;
+  });
+
+  thumbWrap.appendChild(img);
+  thumbWrap.appendChild(fallback);
 
   const meta = document.createElement("div");
   meta.className = "stream-meta";
@@ -466,8 +479,20 @@ function createQuickChannelCard(loginName, noteText = "タップして再生") {
   sub.className = "stream-game";
   sub.textContent = noteText;
 
+  const pills = document.createElement("div");
+  pills.className = "stream-meta-badges";
+  const p1 = document.createElement("span");
+  p1.className = "stream-meta-pill";
+  p1.textContent = "日本語";
+  const p2 = document.createElement("span");
+  p2.className = "stream-meta-pill";
+  p2.textContent = "横画面対応";
+  pills.appendChild(p1);
+  pills.appendChild(p2);
+
   meta.appendChild(userRow);
   meta.appendChild(sub);
+  meta.appendChild(pills);
   btn.appendChild(thumbWrap);
   btn.appendChild(meta);
 
@@ -1772,7 +1797,8 @@ function openSettingsModal(initialView = "main") {
   } else if (!isLandscape && settingsModal.parentElement !== document.body) {
     document.body.appendChild(settingsModal);
   }
-  settingsModal.classList.toggle("is-landscape", Boolean(isLandscape));
+  const osIsLandscape = window.matchMedia("(orientation: landscape)").matches;
+  settingsModal.classList.toggle("is-landscape", Boolean(isLandscape && !osIsLandscape));
   settingsModal.hidden = false;
   clearTimeout(addonAutoHideTimer);
 }
@@ -1898,7 +1924,8 @@ hudFullscreenBtn.addEventListener("click", (e) => {
   if (isLandscape) exitLandscape(); else enterLandscape();
 });
 
-if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleFollowingSwitcher(); });
+if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); toggleFollowingSwitcher(); });
+if (followingSwitcherPopover) followingSwitcherPopover.addEventListener("click", (e) => { e.stopPropagation(); });
 if (switcherRefreshBtn) switcherRefreshBtn.addEventListener("click", (e) => { e.stopPropagation(); renderFollowingSwitcher({ force: true }); });
 
 if (hudPipBtn) {
