@@ -2166,9 +2166,8 @@ async function fetchVodCommentsBestEffort(videoId) {
       }
 
       pageCount += 1;
-      // 1ページ目が届いた時点で再生ループを動かす。
-      // 全ページ取得完了を待たせず、取得済みコメントから順次表示する。
-      vodCommentsReady = true;
+      // 全ページ取得後に時刻順へ整列してから再生ループへ渡す。
+      // 取得途中の配列を再生側が読むと、sort()で位置がずれるため待機する。
       if (vodChatStatus) {
         vodChatStatus.textContent = `アーカイブチャット取得中…（${vodComments.length}件）`;
       }
@@ -2202,16 +2201,29 @@ async function fetchVodCommentsBestEffort(videoId) {
     vodCommentsReady = true;
   }
 }
+function findVodCommentIndexAtOrAfter(seconds) {
+  // offsetSec が昇順の vodComments から、指定時刻以上の最初の要素を探す。
+  let low = 0;
+  let high = vodComments.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (vodComments[mid].offsetSec < seconds) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
   vodRenderedCommentKeys = new Set();
+  vodCommentIndex = 0;
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
   if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中...";
 
-  // 取得はバックグラウンドで継続。最初のページが到着したら再生ループが利用する。
   fetchVodCommentsBestEffort(videoId).then(() => {
     if (playbackMode !== "vod" || currentVideoId !== videoId) return;
+    vodCommentIndex = 0;
     if (vodChatStatus) {
       vodChatStatus.textContent = vodComments.length
         ? `アーカイブチャット同期中（${vodComments.length}件取得）`
@@ -2225,18 +2237,35 @@ function startVodReplayLoop(videoId) {
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
     if (!Number.isFinite(curSec) || curSec < 0) return;
 
-    // シークした場合は、その位置までのチャットを再構築する。
-    if (vodLastSeekSec >= 0 && Math.abs(curSec - vodLastSeekSec) > 3) {
-      vodRenderedCommentKeys.clear();
+    // 初回は先頭から。再生中に大きく時刻が飛んだ場合だけシークとして扱う。
+    const isInitialSync = vodLastSeekSec < 0;
+    const wasSeek = !isInitialSync && Math.abs(curSec - vodLastSeekSec) > 3;
+    if (isInitialSync || wasSeek) {
       if (vodChatMessages) vodChatMessages.innerHTML = "";
       clearAllDanmaku();
+
+      // 初回同期・シーク時とも、現在位置より前のコメントを弾幕として一気に再生しない。
+      // チャット欄には直近60秒分だけを履歴として復元する。
+      const historyStart = Math.max(0, curSec - 60);
+      const historyIndex = findVodCommentIndexAtOrAfter(historyStart);
+      const resumeIndex = findVodCommentIndexAtOrAfter(curSec);
+      for (let i = historyIndex; i < resumeIndex; i++) {
+        const c = vodComments[i];
+        if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
+        appendVodChatMessage(c);
+        vodRenderedCommentKeys.add(c.key);
+      }
+      vodCommentIndex = resumeIndex;
     }
     vodLastSeekSec = curSec;
 
-    // ページ取得中も配列に追加されたコメントを順次処理する。
-    // キーで重複を防ぐため、後続ページ到着や配列の並べ替えでも取りこぼさない。
-    for (const c of vodComments) {
-      if (c.offsetSec > curSec || vodRenderedCommentKeys.has(c.key)) continue;
+    // 時刻順の配列をカーソルで前進させる。毎回全コメントを走査しない。
+    // 同じ時刻に複数コメントがある場合も、再生時間に到達した分をすべて処理する。
+    while (vodCommentIndex < vodComments.length) {
+      const c = vodComments[vodCommentIndex];
+      if (c.offsetSec > curSec) break;
+      vodCommentIndex += 1;
+      if (vodRenderedCommentKeys.has(c.key)) continue;
       vodRenderedCommentKeys.add(c.key);
       if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
       appendVodChatMessage(c);
