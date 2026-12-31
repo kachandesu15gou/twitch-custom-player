@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.1";
+const APP_VERSION = "v9.7.2";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2092,19 +2092,21 @@ async function fetchVodCommentsBestEffort(videoId) {
   vodCommentIndex = 0;
   vodChatUnavailableReason = "";
 
-  // Twitchのカーソルページネーションで過去チャットを順番に取得する。
-  // iPhoneでの負荷・通信量を抑えるため、1回の再生開始につき最大30ページ。
-  const MAX_PAGES = 30;
-  const seenCursors = new Set();
-  let cursor = "";
+  // カーソル方式はIntegrityCheckFailedになるため、取得済み末尾の
+  // contentOffsetSeconds + 1 を次の開始位置として時間指定で取得する。
+  // 無限ループ・重複取得を防ぐため、ページ数と進行状況を検査する。
+  const MAX_PAGES = 300;
+  const seenCommentIds = new Set();
+  let offset = 0;
   let pageCount = 0;
+  let lastProgressOffset = -1;
 
   try {
     while (pageCount < MAX_PAGES) {
-      const params = new URLSearchParams({ videoId: String(videoId) });
-      if (cursor) params.set("cursor", cursor);
-      else params.set("offset", "0");
-
+      const params = new URLSearchParams({
+        videoId: String(videoId),
+        offset: String(Math.floor(offset))
+      });
       const res = await fetch(`${VOD_CHAT_PROXY_URL}/?${params.toString()}`);
       if (!res.ok) {
         vodChatUnavailableReason = `プロキシ応答エラー (${res.status})`;
@@ -2125,16 +2127,29 @@ async function fetchVodCommentsBestEffort(videoId) {
       }
 
       const edges = Array.isArray(comments.edges) ? comments.edges : [];
+      if (!edges.length) break;
+
+      let maxOffset = offset;
       for (const edge of edges) {
         const node = edge?.node;
         if (!node) continue;
+        const nodeOffset = Number(node.contentOffsetSeconds);
+        if (Number.isFinite(nodeOffset)) maxOffset = Math.max(maxOffset, nodeOffset);
+
+        // TwitchコメントIDを優先して重複を除外。IDがない場合は内容と時刻で判定。
+        const commentKey = node.id
+          ? String(node.id)
+          : `${nodeOffset}|${node.commenter?.login || node.commenter?.displayName || ""}|${(node.message?.fragments || []).map((f) => f?.text || "").join("")}`;
+        if (seenCommentIds.has(commentKey)) continue;
+        seenCommentIds.add(commentKey);
+
         const text = (node?.message?.fragments || [])
           .map((fragment) => fragment?.text || "")
           .join("")
           .trim();
         if (!text) continue;
         vodComments.push({
-          offsetSec: Number(node.contentOffsetSeconds || 0),
+          offsetSec: Number.isFinite(nodeOffset) ? nodeOffset : 0,
           username: node.commenter?.displayName || node.commenter?.login || "viewer",
           color: node.message?.userColor || "",
           text
@@ -2146,20 +2161,23 @@ async function fetchVodCommentsBestEffort(videoId) {
         vodChatStatus.textContent = `アーカイブチャット取得中…（${vodComments.length}件）`;
       }
 
-      const pageInfo = comments.pageInfo || {};
-      const lastEdgeCursor = edges.length ? edges[edges.length - 1]?.cursor : "";
-      const nextCursor = pageInfo.endCursor || lastEdgeCursor || "";
-      const hasNextPage = pageInfo.hasNextPage === true;
+      // 次ページは最後に確認できたコメント時刻の次の秒から取得する。
+      // 時刻が進まない場合は重複リクエストを避けて停止する。
+      if (maxOffset <= lastProgressOffset || maxOffset < offset) {
+        vodChatUnavailableReason = "コメント取得位置が進まないため、重複を避けて停止しました。";
+        break;
+      }
+      lastProgressOffset = maxOffset;
+      offset = Math.floor(maxOffset) + 1;
 
-      // 次ページがない、または次のカーソルを特定できない場合は終了。
-      if (!hasNextPage || !nextCursor || seenCursors.has(nextCursor)) break;
-      seenCursors.add(nextCursor);
-      cursor = nextCursor;
+      if (comments.pageInfo?.hasNextPage === false) break;
+      // ページのコメントが要求位置より先まで返っていれば、次の位置から継続。
+      // hasNextPageが欠落していても時間指定方式で継続できるようにする。
     }
 
     vodComments.sort((a, b) => a.offsetSec - b.offsetSec);
     if (pageCount >= MAX_PAGES) {
-      vodChatUnavailableReason = "取得上限に達しました。先頭部分のチャットを表示します。";
+      vodChatUnavailableReason = "安全上の取得上限に達しました。取得済みチャットを表示します。";
     }
     if (!vodComments.length && !vodChatUnavailableReason) {
       vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
