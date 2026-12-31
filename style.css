@@ -1570,3 +1570,15 @@ button {
 .landscape-overlay.is-os-landscape .landscape-stage {
   padding-top: var(--safe-top);
 }
+
+.vod-chat-row.is-system {
+  background: rgba(145, 71, 255, 0.14);
+  border-left: 2px solid var(--accent);
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  color: #e4e4ec;
+}
+.vod-chat-row.is-system .vod-chat-user {
+  color: var(--accent-light);
+}
