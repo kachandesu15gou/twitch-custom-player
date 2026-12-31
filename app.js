@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.11";
+const APP_VERSION = "v9.7.12";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -972,32 +972,43 @@ function destroyTwitchPlayerInstance() {
 function createTwitchPlayerInstance(channel) {
   destroyTwitchPlayerInstance();
   activePlayerChannel = channel;
+  const mySeq = channelLoadSeq;
   const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", channel, parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer = instance;
-  twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
+  instance.addEventListener(window.Twitch.Player.READY, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "live") return;
     playerReady = true;
-    if (playbackMode === "live") {
-      const targetCh = pendingChannel || currentChannel || channel; pendingChannel = "";
-      try { if (targetCh && activePlayerChannel !== targetCh && typeof twitchPlayer.setChannel === "function") { activePlayerChannel = targetCh; twitchPlayer.setChannel(targetCh); } twitchPlayer.play(); } catch {}
-      setStatus(`「${currentChannel || targetCh}」再生準備OK`);
-    }
+    const targetCh = pendingChannel || currentChannel || channel; pendingChannel = "";
+    try { if (targetCh && activePlayerChannel !== targetCh && typeof instance.setChannel === "function") { activePlayerChannel = targetCh; instance.setChannel(targetCh); } instance.play(); } catch {}
+    setStatus(`「${currentChannel || targetCh}」再生準備OK`);
     refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
   });
-  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
-  twitchPlayer.addEventListener(window.Twitch.Player.OFFLINE, () => { if (playbackMode === "live") setStatus(`「${currentChannel}」は現在オフラインです。`); });
+  instance.addEventListener(window.Twitch.Player.PLAY, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
+    playerReady = true;
+  });
+  instance.addEventListener(window.Twitch.Player.OFFLINE, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "live") return;
+    setStatus(`「${currentChannel}」は現在オフラインです。`);
+  });
 }
 
 function createTwitchVideoPlayerInstance(videoId) {
   destroyTwitchPlayerInstance();
+  const mySeq = channelLoadSeq;
   const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer = instance;
-  twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
+  instance.addEventListener(window.Twitch.Player.READY, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod" || currentVideoId !== String(videoId)) return;
     playerReady = true;
-    try { twitchPlayer.play(); } catch {}
+    try { instance.play(); } catch {}
     refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
     setStatus(`アーカイブ再生準備OK`);
   });
-  twitchPlayer.addEventListener(window.Twitch.Player.PLAY, () => { playerReady = true; });
+  instance.addEventListener(window.Twitch.Player.PLAY, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
+    playerReady = true;
+  });
 }
 
 async function loadVideo(rawVideoId, channelLogin = "", title = "") {
@@ -1434,17 +1445,26 @@ function syncOrientationMode() {
 }
 function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
+  vodLastClockSampleMs = 0;
   landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
-  if (playbackMode === "live" && ch) { if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false }); }
+  if (playbackMode === "vod" && twitchPlayer && playerReady) {
+    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
+  } else if (playbackMode === "live" && ch) {
+    if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false });
+  }
 }
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
+  vodLastClockSampleMs = 0;
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
   if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
   recalcDanmakuMetrics(); syncAddonVisibility(); showOverlayControls(false);
+  if (playbackMode === "vod" && twitchPlayer && playerReady) {
+    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
+  }
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
@@ -2454,6 +2474,12 @@ function startVodReplayLoop(videoId) {
       if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
       appendVodChatMessage(c);
       if (settings.enabled && !c.isSystem) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
+    }
+    // Watchdog: if fetch died/canceled while not done and no fatal reason, restart near curSec
+    if (!vodFetchDone && !vodFetchController && !vodChatUnavailableReason && curSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
+      vodFetchGeneration += 1;
+      const retryStart = Math.max(Math.floor(curSec), Math.floor(vodLoadedThroughSec) + 1);
+      vodFetchTask = fetchVodCommentsBestEffort(videoId, retryStart, vodFetchGeneration);
     }
     if (vodChatStatus && !vodChatUnavailableReason) {
       vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得済み${vodFetchDone ? "・取得完了" : "・先読み中"}）`;
