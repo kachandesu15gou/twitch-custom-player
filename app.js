@@ -1916,6 +1916,7 @@ const vodChatStatus = document.getElementById("vod-chat-status");
 const vodChatMessages = document.getElementById("vod-chat-messages");
 
 let vodComments = [];
+let vodCommentsReady = false;
 let vodCommentIndex = 0;
 let vodReplayTimerId = null;
 let vodLastSeekSec = -1;
@@ -2089,6 +2090,7 @@ const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
 
 async function fetchVodCommentsBestEffort(videoId) {
   vodComments = [];
+  vodCommentsReady = false;
   vodCommentIndex = 0;
   vodChatUnavailableReason = "";
 
@@ -2184,6 +2186,10 @@ async function fetchVodCommentsBestEffort(videoId) {
     }
   } catch {
     vodChatUnavailableReason = "プロキシ通信に失敗しました";
+  } finally {
+    // 取得中に再生ループが配列を消費すると、最後のsort()でindexがずれる。
+    // 全ページの取得・ソートが終わってから再生位置との同期を開始する。
+    vodCommentsReady = true;
   }
 }
 function startVodReplayLoop(videoId) {
@@ -2206,7 +2212,7 @@ function startVodReplayLoop(videoId) {
   });
 
   vodReplayTimerId = setInterval(() => {
-    if (playbackMode !== "vod" || !twitchPlayer || !playerReady) return;
+    if (playbackMode !== "vod" || !twitchPlayer || !playerReady || !vodCommentsReady) return;
     let curSec = 0;
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
     if (!Number.isFinite(curSec) || curSec < 0) return;
