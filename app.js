@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.12";
+const APP_VERSION = "v9.7.15";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -575,7 +575,10 @@ async function renderBrowseData() {
   categoriesEmptyMsg.hidden = games.length > 0;
   games.forEach((g) => {
     const card = document.createElement("button"); card.type = "button"; card.className = "category-card";
-    card.innerHTML = `<img class="category-boxart" src="${buildThumbnailUrl(g.box_art_url, 180, 240)}" alt="${g.name || ""}" loading="lazy"><div class="category-name">${g.name || ""}</div>`;
+    const boxImg = document.createElement("img"); boxImg.className = "category-boxart";
+    boxImg.src = buildThumbnailUrl(g.box_art_url, 180, 240); boxImg.alt = g.name || ""; boxImg.loading = "lazy";
+    const catName = document.createElement("div"); catName.className = "category-name"; catName.textContent = g.name || "";
+    card.append(boxImg, catName);
     card.addEventListener("click", () => { switchBrowseSubtab("channels"); loadStreamsByGame(g.id); });
     categoriesGrid.appendChild(card);
   });
@@ -622,7 +625,9 @@ async function performBrowseSearch(rawQuery) {
     }
     const meta = document.createElement("div"); meta.className = "stream-meta";
     const row = document.createElement("div"); row.className = "stream-user-row";
-    row.innerHTML = `<span class="stream-user-name">${ch.display_name || login}</span><span class="${ch.is_live ? "status-pill-live" : "status-pill-offline"}">${ch.is_live ? "LIVE" : "オフライン"}</span>`;
+    const nameSpan = document.createElement("span"); nameSpan.className = "stream-user-name"; nameSpan.textContent = ch.display_name || login;
+    const pillSpan = document.createElement("span"); pillSpan.className = ch.is_live ? "status-pill-live" : "status-pill-offline"; pillSpan.textContent = ch.is_live ? "LIVE" : "オフライン";
+    row.append(nameSpan, pillSpan);
     const title = document.createElement("div"); title.className = "stream-title"; title.textContent = ch.title || (ch.is_live ? "ライブ配信中" : "現在オフライン");
     const game = document.createElement("div"); game.className = "stream-game"; game.textContent = ch.game_name || "";
     meta.appendChild(row); meta.appendChild(title); if (ch.game_name) meta.appendChild(game);
@@ -704,6 +709,28 @@ function openVideoInPlayer(video, meta = {}) {
 }
 function backFromPlayer() {
   if (isLandscape) exitLandscape();
+  channelLoadSeq += 1;
+  stopVodReplayLoop();
+  disconnectIRC();
+  clearAllDanmaku();
+  if (twitchPlayer && typeof twitchPlayer.pause === "function") {
+    try { twitchPlayer.pause(); } catch {}
+  }
+  destroyTwitchPlayerInstance();
+  if (chatFrame) {
+    activeChatChannel = "";
+    try { chatFrame.src = "about:blank"; } catch {}
+  }
+  if (vodChatPanel) vodChatPanel.hidden = true;
+  if (vodChatMessages) vodChatMessages.innerHTML = "";
+  currentVideoId = "";
+  currentVideoTitle = "";
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+    } catch {}
+  }
   switchPage(lastPageBeforePlayer || "home");
 }
 
@@ -927,10 +954,8 @@ async function switchChannelSeamless(channelRaw, meta = {}) {
   playerChannelAvatar.textContent = (meta.displayName || ch).slice(0, 1).toUpperCase();
   if (settings.clearOnSwitch !== false) clearAllDanmaku();
 
-  twitchPlayer = null;
-  playerReady = false;
+  destroyTwitchPlayerInstance();
   currentChannel = "";
-  activePlayerChannel = "";
   activeChatChannel = "";
 
   await loadChannel(ch, { forceReload: true });
@@ -1048,18 +1073,8 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
   if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
-  if (twitchPlayer && playerReady && playbackMode === "vod" && currentVideoId === vid && typeof twitchPlayer.setVideo === "function") {
-    try {
-      activePlayerChannel = "";
-      twitchPlayer.setVideo(String(vid));
-      twitchPlayer.play();
-      setStatus(`アーカイブを再生中`);
-    } catch {
-      createTwitchVideoPlayerInstance(vid);
-    }
-  } else {
-    createTwitchVideoPlayerInstance(vid);
-  }
+  destroyTwitchPlayerInstance();
+  createTwitchVideoPlayerInstance(vid);
   syncAddonVisibility();
   updateStatsOverlay();
 }
@@ -2004,10 +2019,12 @@ let vodLastSeekSec = -1;
 let vodLastClockSampleMs = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
+let vodCommentKeySet = new Set();
 let vodGlobalSeq = 0;
 let vodLastRawSample = null;
 let vodFetchGeneration = 0;
 let vodFetchController = null;
+let vodFetchInFlight = false;
 let vodFetchDone = false;
 let vodLoadedThroughSec = -1;
 let vodFetchTask = null;
@@ -2150,6 +2167,7 @@ function stopVodReplayLoop() {
     try { vodFetchController.abort(); } catch {}
     vodFetchController = null;
   }
+  vodFetchInFlight = false;
   vodFetchTask = null;
   vodFetchDone = false;
   vodLastSeekSec = -1;
@@ -2226,8 +2244,9 @@ function appendVodChatMessage(comment) {
   row.appendChild(u);
   row.appendChild(txt);
   vodChatMessages.appendChild(row);
+  const nearBottom = (vodChatMessages.scrollHeight - vodChatMessages.clientHeight - vodChatMessages.scrollTop) <= 36;
   while (vodChatMessages.children.length > 150) vodChatMessages.firstElementChild.remove();
-  vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
+  if (nearBottom) vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
 }
 
 const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
@@ -2302,22 +2321,25 @@ function normalizeVodComment(node) {
 
 function mergeVodCommentPage(page) {
   if (!page.length) return;
-  page.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
-  const known = new Set(vodComments.map(c => c.key));
-  const unique = page.filter(c => {
-    if (known.has(c.key)) return false;
-    known.add(c.key);
-    return true;
-  });
+  const unique = [];
+  for (const c of page) {
+    if (vodCommentKeySet.has(c.key)) continue;
+    vodCommentKeySet.add(c.key);
+    unique.push(c);
+  }
   if (!unique.length) return;
-  const combined = vodComments.concat(unique);
-  combined.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
-  vodComments = combined;
+  unique.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
+  const needsSort = vodComments.length > 0 && vodComments[vodComments.length - 1].offsetSec > unique[0].offsetSec;
+  vodComments = vodComments.concat(unique);
+  if (needsSort) {
+    vodComments.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
+  }
   vodLoadedThroughSec = Math.max(vodLoadedThroughSec, ...unique.map(c => c.offsetSec));
   if (vodLastSeekSec >= 0) vodCommentIndex = findVodCommentIndexAtOrAfter(vodLastSeekSec);
 }
 
 async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation = vodFetchGeneration) {
+  vodFetchInFlight = true;
   const controller = new AbortController();
   vodFetchController = controller;
   const MAX_PAGES = 300;
@@ -2390,6 +2412,7 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
   } finally {
     if (generation === vodFetchGeneration) {
       vodCommentsReady = true;
+      vodFetchInFlight = false;
       if (vodFetchController === controller) vodFetchController = null;
       if (vodChatStatus && vodChatUnavailableReason) vodChatStatus.textContent = `${vodChatUnavailableReason}（${vodComments.length}件取得済み）`;
     }
@@ -2417,6 +2440,7 @@ function startVodReplayLoop(videoId) {
   vodLoadedThroughSec = -1;
   vodChatUnavailableReason = "";
   vodRenderedCommentKeys = new Set();
+  vodCommentKeySet = new Set();
   vodCommentIndex = 0;
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
@@ -2456,7 +2480,7 @@ function startVodReplayLoop(videoId) {
       if (curSec > vodLoadedThroughSec + 30 && !vodFetchDone) {
         if (vodFetchController) { try { vodFetchController.abort(); } catch {} }
         vodFetchGeneration += 1;
-        vodLoadedThroughSec = curSec - 1;
+        vodLoadedThroughSec = Math.min(vodLoadedThroughSec, curSec - 1);
         const nextGeneration = vodFetchGeneration;
         vodFetchTask = fetchVodCommentsBestEffort(videoId, curSec, nextGeneration);
       }
@@ -2476,7 +2500,7 @@ function startVodReplayLoop(videoId) {
       if (settings.enabled && !c.isSystem) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
     }
     // Watchdog: if fetch died/canceled while not done and no fatal reason, restart near curSec
-    if (!vodFetchDone && !vodFetchController && !vodChatUnavailableReason && curSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
+    if (!vodFetchDone && !vodFetchController && !vodFetchInFlight && !vodChatUnavailableReason && curSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
       vodFetchGeneration += 1;
       const retryStart = Math.max(Math.floor(curSec), Math.floor(vodLoadedThroughSec) + 1);
       vodFetchTask = fetchVodCommentsBestEffort(videoId, retryStart, vodFetchGeneration);
