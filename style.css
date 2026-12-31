@@ -1495,3 +1495,34 @@ button {
 
 .vod-chat-time { color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .vod-chat-user { font-weight: 700; flex-shrink: 0; }
+
+
+/* ===== v9.7.4: VODは動画と独立チャットを縦積み ===== */
+#view-player.is-vod .main-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#view-player.is-vod .player-wrap {
+  flex: 0 0 auto;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 0;
+}
+#view-player.is-vod .chat-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: hidden;
+}
+#view-player.is-vod .chat-frame { display: none !important; }
+#view-player.is-vod .vod-chat-panel {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+#view-player.is-vod .vod-chat-panel[hidden] { display: none !important; }
+#view-player.is-vod .danmaku-layer { z-index: 24; }

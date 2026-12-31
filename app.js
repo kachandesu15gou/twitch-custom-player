@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.3";
+const APP_VERSION = "v9.7.4";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -663,6 +663,7 @@ function openPlayerScreen(channelRaw, meta = {}) {
   else if (viewChannel && !viewChannel.hidden) lastPageBeforePlayer = "channel";
   const ch = normalizeChannel(channelRaw); if (!ch) return;
   playbackMode = "live";
+  if (viewPlayer) viewPlayer.classList.remove("is-vod");
   currentVideoId = "";
   currentVideoTitle = "";
   playerChannelName.textContent = meta.displayName || ch;
@@ -686,6 +687,7 @@ function openVideoInPlayer(video, meta = {}) {
   if (!vid) return;
   const ch = normalizeChannel(meta.channelLogin || video?.user_login || video?.user_name || activeChannelLogin || currentChannel);
   playbackMode = "vod";
+  if (viewPlayer) viewPlayer.classList.add("is-vod");
   currentVideoId = vid;
   currentVideoTitle = video?.title || `VOD ${vid}`;
   if (ch) currentChannel = ch;
@@ -989,6 +991,7 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   if (!vid) { setStatus("有効なアーカイブIDではありません。"); return; }
   const seq = ++channelLoadSeq;
   playbackMode = "vod";
+  if (viewPlayer) viewPlayer.classList.add("is-vod");
   currentVideoId = vid;
   currentVideoTitle = title || `VOD ${vid}`;
   if (channelLogin) { currentChannel = normalizeChannel(channelLogin); input.value = currentChannel; }
@@ -1032,6 +1035,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const seq = ++channelLoadSeq;
   const wasVod = playbackMode === "vod";
   playbackMode = "live";
+  if (viewPlayer) viewPlayer.classList.remove("is-vod");
   currentVideoId = "";
   currentVideoTitle = "";
   const isSameChannel = (channel === currentChannel) && !forceReload && !wasVod;
@@ -1184,7 +1188,7 @@ function ensureDanmakuLoop() {
   if (danmakuAnimRafId !== null) return;
   danmakuLastFrameTs = performance.now();
   const step = (now) => {
-    if (!isLandscape || !activeDanmakuItems.size) { danmakuAnimRafId = null; return; }
+    if (!activeDanmakuItems.size) { danmakuAnimRafId = null; return; }
     const dt = Math.min(0.05, Math.max(0, (now - danmakuLastFrameTs) / 1000)); danmakuLastFrameTs = now;
     const sw = danmakuStageWidth;
     for (const item of Array.from(activeDanmakuItems)) {
@@ -1253,7 +1257,7 @@ function isBlockedByNG(t) {
   return false;
 }
 function emitDanmakuNow(text, emotes = [], { username = "", color = "", bypassLimit = false } = {}, { fromQueue = false } = {}) {
-  if (!isLandscape || !settings.enabled || !text || !danmakuLayer) return true;
+  if (!settings.enabled || !text || !danmakuLayer) return true;
   if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return true;
   recalcDanmakuMetrics();
   const sw = danmakuStageWidth, dur0 = Math.max(2, Math.min(20, Number(settings.speed) || 7));
@@ -1453,7 +1457,7 @@ if (copyDiagnosticsBtn) copyDiagnosticsBtn.addEventListener("click", copyAdvance
 saveSettingsBtn.addEventListener("click", () => { saveSettings(); showSettingsView("main"); });
 if (clearDanmakuBtn) clearDanmakuBtn.addEventListener("click", () => { clearAllDanmaku(); setStatus("弾幕を消去しました"); });
 testDanmakuBtn.addEventListener("click", () => {
-  saveSettings(); if (!isLandscape) { alert("全画面（右上の⛶）にすると弾幕が流れます！"); return; }
+  saveSettings();
   spawnDanmaku("テスト弾幕 Kappa いい感じ！", [{ id: "25", start: 6, end: 10 }], { username: "TCP", color: "#bf94ff", bypassLimit: true });
 });
 
@@ -1921,6 +1925,7 @@ let vodCommentIndex = 0;
 let vodReplayTimerId = null;
 let vodLastSeekSec = -1;
 let vodChatUnavailableReason = "";
+let vodRenderedCommentKeys = new Set();
 
 async function fetchAllFollowedChannels(userId) {
   const results = [];
@@ -2092,6 +2097,7 @@ async function fetchVodCommentsBestEffort(videoId) {
   vodComments = [];
   vodCommentsReady = false;
   vodCommentIndex = 0;
+  vodRenderedCommentKeys = new Set();
   vodChatUnavailableReason = "";
 
   // カーソル方式はIntegrityCheckFailedになるため、取得済み末尾の
@@ -2151,6 +2157,7 @@ async function fetchVodCommentsBestEffort(videoId) {
           .trim();
         if (!text) continue;
         vodComments.push({
+          key: commentKey,
           offsetSec: Number.isFinite(nodeOffset) ? nodeOffset : 0,
           username: node.commenter?.displayName || node.commenter?.login || "viewer",
           color: node.message?.userColor || "",
@@ -2159,6 +2166,9 @@ async function fetchVodCommentsBestEffort(videoId) {
       }
 
       pageCount += 1;
+      // 1ページ目が届いた時点で再生ループを動かす。
+      // 全ページ取得完了を待たせず、取得済みコメントから順次表示する。
+      vodCommentsReady = true;
       if (vodChatStatus) {
         vodChatStatus.textContent = `アーカイブチャット取得中…（${vodComments.length}件）`;
       }
@@ -2194,20 +2204,18 @@ async function fetchVodCommentsBestEffort(videoId) {
 }
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
+  vodRenderedCommentKeys = new Set();
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
   if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中...";
 
+  // 取得はバックグラウンドで継続。最初のページが到着したら再生ループが利用する。
   fetchVodCommentsBestEffort(videoId).then(() => {
     if (playbackMode !== "vod" || currentVideoId !== videoId) return;
-    if (!vodComments.length) {
-      if (vodChatStatus) {
-        vodChatStatus.textContent = vodChatUnavailableReason || "このアーカイブの過去チャットは取得できませんでした。";
-      }
-      return;
-    }
     if (vodChatStatus) {
-      vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得）`;
+      vodChatStatus.textContent = vodComments.length
+        ? `アーカイブチャット同期中（${vodComments.length}件取得）`
+        : (vodChatUnavailableReason || "このアーカイブの過去チャットは取得できませんでした。");
     }
   });
 
@@ -2217,20 +2225,27 @@ function startVodReplayLoop(videoId) {
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
     if (!Number.isFinite(curSec) || curSec < 0) return;
 
+    // シークした場合は、その位置までのチャットを再構築する。
     if (vodLastSeekSec >= 0 && Math.abs(curSec - vodLastSeekSec) > 3) {
-      vodCommentIndex = vodComments.findIndex((c) => c.offsetSec >= curSec);
-      if (vodCommentIndex < 0) vodCommentIndex = vodComments.length;
+      vodRenderedCommentKeys.clear();
+      if (vodChatMessages) vodChatMessages.innerHTML = "";
       clearAllDanmaku();
     }
     vodLastSeekSec = curSec;
 
-    while (vodCommentIndex < vodComments.length && vodComments[vodCommentIndex].offsetSec <= curSec) {
-      const c = vodComments[vodCommentIndex++];
+    // ページ取得中も配列に追加されたコメントを順次処理する。
+    // キーで重複を防ぐため、後続ページ到着や配列の並べ替えでも取りこぼさない。
+    for (const c of vodComments) {
+      if (c.offsetSec > curSec || vodRenderedCommentKeys.has(c.key)) continue;
+      vodRenderedCommentKeys.add(c.key);
       if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
       appendVodChatMessage(c);
-      if (isLandscape && settings.enabled) {
+      if (settings.enabled) {
         spawnDanmaku(c.text, [], { username: c.username, color: c.color });
       }
     }
-  }, 400);
+    if (vodChatStatus && vodComments.length && !vodChatUnavailableReason) {
+      vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得）`;
+    }
+  }, 350);
 }
