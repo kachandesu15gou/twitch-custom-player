@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.0";
+const APP_VERSION = "v9.7.1";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2092,32 +2092,82 @@ async function fetchVodCommentsBestEffort(videoId) {
   vodCommentIndex = 0;
   vodChatUnavailableReason = "";
 
+  // Twitchのカーソルページネーションで過去チャットを順番に取得する。
+  // iPhoneでの負荷・通信量を抑えるため、1回の再生開始につき最大30ページ。
+  const MAX_PAGES = 30;
+  const seenCursors = new Set();
+  let cursor = "";
+  let pageCount = 0;
+
   try {
-    const endpoint = `${VOD_CHAT_PROXY_URL}/?videoId=${encodeURIComponent(videoId)}&offset=0`;
-    const res = await fetch(endpoint);
-    if (!res.ok) {
-      vodChatUnavailableReason = `プロキシ応答エラー (${res.status})`;
-      return;
-    }
-    const json = await res.json();
-    const edges = json?.data?.video?.comments?.edges || [];
-    vodComments = edges
-      .map((e) => {
-        const node = e?.node;
-        const text = (node?.message?.fragments || []).map((f) => f?.text || "").join("").trim();
-        return {
-          offsetSec: Number(node?.contentOffsetSeconds || 0),
-          username: node?.commenter?.displayName || node?.commenter?.login || "viewer",
-          color: node?.message?.userColor || "",
+    while (pageCount < MAX_PAGES) {
+      const params = new URLSearchParams({ videoId: String(videoId) });
+      if (cursor) params.set("cursor", cursor);
+      else params.set("offset", "0");
+
+      const res = await fetch(`${VOD_CHAT_PROXY_URL}/?${params.toString()}`);
+      if (!res.ok) {
+        vodChatUnavailableReason = `プロキシ応答エラー (${res.status})`;
+        break;
+      }
+
+      const json = await res.json();
+      if (Array.isArray(json?.errors) && json.errors.length) {
+        const message = json.errors.map((e) => e?.message).filter(Boolean).join(" / ");
+        vodChatUnavailableReason = message || "Twitchからチャットを取得できませんでした";
+        break;
+      }
+
+      const comments = json?.data?.video?.comments;
+      if (!comments) {
+        vodChatUnavailableReason = "このアーカイブのチャットデータが見つかりませんでした";
+        break;
+      }
+
+      const edges = Array.isArray(comments.edges) ? comments.edges : [];
+      for (const edge of edges) {
+        const node = edge?.node;
+        if (!node) continue;
+        const text = (node?.message?.fragments || [])
+          .map((fragment) => fragment?.text || "")
+          .join("")
+          .trim();
+        if (!text) continue;
+        vodComments.push({
+          offsetSec: Number(node.contentOffsetSeconds || 0),
+          username: node.commenter?.displayName || node.commenter?.login || "viewer",
+          color: node.message?.userColor || "",
           text
-        };
-      })
-      .filter((c) => c.text);
+        });
+      }
+
+      pageCount += 1;
+      if (vodChatStatus) {
+        vodChatStatus.textContent = `アーカイブチャット取得中…（${vodComments.length}件）`;
+      }
+
+      const pageInfo = comments.pageInfo || {};
+      const lastEdgeCursor = edges.length ? edges[edges.length - 1]?.cursor : "";
+      const nextCursor = pageInfo.endCursor || lastEdgeCursor || "";
+      const hasNextPage = pageInfo.hasNextPage === true;
+
+      // 次ページがない、または次のカーソルを特定できない場合は終了。
+      if (!hasNextPage || !nextCursor || seenCursors.has(nextCursor)) break;
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
+    }
+
+    vodComments.sort((a, b) => a.offsetSec - b.offsetSec);
+    if (pageCount >= MAX_PAGES) {
+      vodChatUnavailableReason = "取得上限に達しました。先頭部分のチャットを表示します。";
+    }
+    if (!vodComments.length && !vodChatUnavailableReason) {
+      vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
+    }
   } catch {
     vodChatUnavailableReason = "プロキシ通信に失敗しました";
   }
 }
-
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
   if (vodChatPanel) vodChatPanel.hidden = false;
