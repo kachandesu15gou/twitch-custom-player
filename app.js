@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.10";
+const APP_VERSION = "v9.7.7";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1022,7 +1022,7 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
   if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
-  if (twitchPlayer && playerReady && typeof twitchPlayer.setVideo === "function") {
+  if (twitchPlayer && playerReady && playbackMode === "vod" && currentVideoId === vid && typeof twitchPlayer.setVideo === "function") {
     try {
       activePlayerChannel = "";
       twitchPlayer.setVideo(String(vid));
@@ -1064,13 +1064,16 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   chatFrame.hidden = false;
   playerPlaceholder.classList.add("is-hidden"); chatPlaceholder.classList.add("is-hidden");
   if (isSameChannel && twitchPlayer && activePlayerChannel === channel && activeChatChannel === channel) {
-    syncAddonVisibility(); if (settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
+    syncAddonVisibility(); if (isLandscape && settings.enabled && !ircConnected) connectIRC(channel, { showStatus: false });
     updateStatsOverlay(); setStatus(`「${channel}」再生中`); return;
   }
   syncChatFrameForChannel(channel, forceReload); setStatus(`「${channel}」を読み込み中...`);
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
   if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
+  if (wasVod) {
+    destroyTwitchPlayerInstance();
+  }
   if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
     try { activePlayerChannel = channel; pendingChannel = ""; twitchPlayer.setChannel(channel); twitchPlayer.play(); if (seq === channelLoadSeq) setStatus(`「${channel}」へ切り替えました。`); }
     catch { activePlayerChannel = channel; createTwitchPlayerInstance(channel); }
@@ -1079,7 +1082,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   } else {
     activePlayerChannel = channel; createTwitchPlayerInstance(channel);
   }
-  syncAddonVisibility(); if (seq === channelLoadSeq && settings.enabled) connectIRC(channel);
+  syncAddonVisibility(); if (seq === channelLoadSeq && isLandscape && settings.enabled) connectIRC(channel);
 }
 
 function getQualityLabel(q) { return !q ? "自動" : typeof q === "string" ? (q === "auto" ? "自動" : q) : (q.name || q.group || "自動"); }
@@ -1146,19 +1149,9 @@ function createEmoteImgElement(emote, heightPx, className) {
   return img;
 }
 
-function getEffectiveDanmakuSize() {
-  const base = Math.max(10, Number(settings.size) || 24);
-  return isLandscape ? base : Math.max(10, Math.round(base * 0.62));
-}
-function getEffectiveDanmakuWeight() {
-  const w = Number(settings.fontWeight || 700);
-  if (isLandscape) return String(w);
-  return String(Math.max(400, w >= 700 ? 600 : 400));
-}
-
 function buildDanmakuBody(text, emotes) {
   const body = document.createElement("span"); body.className = "danmaku-body";
-  const h = Math.round(getEffectiveDanmakuSize() * Number(settings.emoteScale ?? 1.15));
+  const h = Math.round(settings.size * Number(settings.emoteScale ?? 1.15));
   const addTxt = (c) => {
     if (!c) return; if (!settings.thirdPartyEmotes || !thirdPartyEmotes.size) { body.appendChild(document.createTextNode(c)); return; }
     for (const tok of c.split(/(\s+)/)) {
@@ -1201,7 +1194,7 @@ function updateCalcLanesDisplay() {
 function recalcDanmakuMetrics() {
   if (!danmakuLayer) return;
   const { width, height } = getDanmakuStageRect(); danmakuStageWidth = width; danmakuStageHeight = height;
-  const fs = getEffectiveDanmakuSize(), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  const fs = Math.max(10, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
   danmakuLanePitch = fs * lh;
   danmakuLaneCount = Math.max(1, Math.floor((height * ((Math.max(0, Math.min(3, Number(settings.density ?? 3))) + 1) / 4)) / danmakuLanePitch));
   while (danmakuLanes.length < danmakuLaneCount) danmakuLanes.push({ freeAt: 0, lastSpeed: 0, lastWidth: 0, lastItem: null });
@@ -1298,12 +1291,11 @@ function emitDanmakuNow(text, emotes = [], { username = "", color = "", bypassLi
   if (!bypassLimit && (isOverMaxChars(text) || isBlockedByNG(text))) return true;
   recalcDanmakuMetrics();
   const sw = danmakuStageWidth, dur0 = Math.max(2, Math.min(20, Number(settings.speed) || 7));
-  const fs = getEffectiveDanmakuSize(), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
+  const fs = Math.max(10, Number(settings.size) || 24), lh = Math.max(1.0, Number(settings.lineHeight) || 1.25);
   const el = document.createElement("div"); el.className = "danmaku-item"; el.dataset.seq = String(++danmakuSeqCounter);
   if (settings.shadow) el.classList.add("has-shadow"); if (settings.stroke) el.classList.add("has-stroke");
-  const strokeW = isLandscape ? (settings.strokeWidth ?? 1.5) : Math.max(0.5, Number(settings.strokeWidth ?? 1.5) * 0.65);
-  el.style.setProperty("--stroke-width", `${strokeW}px`); el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
-  el.style.fontSize = `${fs}px`; el.style.lineHeight = `${lh}`; el.style.fontWeight = getEffectiveDanmakuWeight();
+  el.style.setProperty("--stroke-width", `${settings.strokeWidth ?? 1.5}px`); el.style.setProperty("--stroke-color", settings.strokeColor || "#000000");
+  el.style.fontSize = `${fs}px`; el.style.lineHeight = `${lh}`; el.style.fontWeight = String(settings.fontWeight || "700");
   el.style.fontFamily = FONT_STACKS[settings.fontFamily] || FONT_STACKS.system; el.style.opacity = `${(settings.opacity ?? 85) / 100}`;
   el.style.color = settings.textColor || "#ffffff";
   if (settings.showUsername && username) { const u = document.createElement("span"); u.className = "danmaku-username"; u.textContent = `${username}:`; if (color) u.style.color = color; el.appendChild(u); }
@@ -1417,6 +1409,7 @@ function syncOrientationMode() {
 function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
   landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
+  clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
   if (playbackMode === "live" && ch) { if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false }); }
 }
@@ -1425,7 +1418,7 @@ function exitLandscape() {
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
   if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
-  recalcDanmakuMetrics(); syncAddonVisibility(); showOverlayControls(false);
+  clearAllDanmaku(); disconnectIRC(); syncAddonVisibility(); showOverlayControls(false);
 }
 
 window.addEventListener("orientationchange", syncOrientationMode);
@@ -2129,11 +2122,10 @@ function appendVodChatMessage(comment) {
   t.className = "vod-chat-time";
   t.textContent = `${mm}:${ss}`;
 
-  if (comment.isSystem) row.classList.add("is-system");
   const u = document.createElement("span");
   u.className = "vod-chat-user";
-  u.textContent = comment.isSystem ? "通知" : (comment.username || "viewer");
-  if (!comment.isSystem && comment.color) u.style.color = comment.color;
+  u.textContent = comment.username || "viewer";
+  if (comment.color) u.style.color = comment.color;
 
   const txt = document.createElement("span");
   txt.className = "vod-chat-text";
@@ -2173,8 +2165,7 @@ function normalizeVodComment(node) {
   for (const fragment of fragments) {
     const fragmentText = String(fragment?.text ?? "");
     const emoteData = fragment?.emote || fragment?.emoteData || null;
-    const rawEmoteId = emoteData?.emoteID || emoteData?.emoteId || fragment?.emoteID || fragment?.emoteId || emoteData?.id || "";
-    const emoteId = String(rawEmoteId).split(";")[0];
+    const emoteId = emoteData?.id || emoteData?.emoteID || emoteData?.emoteId || fragment?.emoteID || fragment?.emoteId || "";
     const emoteName = emoteData?.name || emoteData?.token || fragmentText || "emote";
     const start = text.length;
     text += fragmentText;
@@ -2220,7 +2211,6 @@ function normalizeVodComment(node) {
   const offsetSec = Number(node?.contentOffsetSeconds);
   const seq = ++vodGlobalSeq;
   const key = node?.id ? String(node.id) : `${offsetSec}|${seq}|${node?.commenter?.login || node?.commenter?.displayName || ""}|${text}`;
-  const isSystemNotice = /\b(subscribed (with Prime|at Tier \d)|gifted a Tier \d sub|is gifting \d+ Tier \d Subs|converted from a Prime sub|raided with a party of)/i.test(text);
   return {
     key,
     seq,
@@ -2228,8 +2218,7 @@ function normalizeVodComment(node) {
     username: node?.commenter?.displayName || node?.commenter?.login || "viewer",
     color: node?.message?.userColor || "",
     text,
-    emotes: normalizedEmotes,
-    isSystem: isSystemNotice
+    emotes: normalizedEmotes
   };
 }
 
@@ -2357,7 +2346,7 @@ function startVodReplayLoop(videoId) {
 
   vodFetchTask = fetchVodCommentsBestEffort(videoId, 0, generation);
   vodReplayTimerId = setInterval(() => {
-    if (playbackMode !== "vod" || !twitchPlayer || !playerReady || !vodCommentsReady) return;
+    if (playbackMode !== "vod" || !currentVideoId || currentVideoId !== videoId || !twitchPlayer || !playerReady || !vodCommentsReady) return;
     let curSec = 0;
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
     if (!Number.isFinite(curSec) || curSec < 0) return;
@@ -2406,7 +2395,7 @@ function startVodReplayLoop(videoId) {
       vodRenderedCommentKeys.add(c.key);
       if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
       appendVodChatMessage(c);
-      if (settings.enabled && !c.isSystem) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
+      if (settings.enabled) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
     }
     if (vodChatStatus && !vodChatUnavailableReason) {
       vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得済み${vodFetchDone ? "・取得完了" : "・先読み中"}）`;
