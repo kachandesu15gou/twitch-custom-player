@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.6";
+const APP_VERSION = "v9.7.7";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1954,6 +1954,8 @@ let vodLastSeekSec = -1;
 let vodLastClockSampleMs = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
+let vodGlobalSeq = 0;
+let vodLastRawSample = null;
 let vodFetchGeneration = 0;
 let vodFetchController = null;
 let vodFetchDone = false;
@@ -2152,33 +2154,62 @@ function appendVodChatMessage(comment) {
 const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
 
 function normalizeVodComment(node) {
+  vodLastRawSample = node;
   const fragments = Array.isArray(node?.message?.fragments) ? node.message.fragments : [];
   let text = "";
   const emotes = [];
   for (const fragment of fragments) {
-    const fragmentText = String(fragment?.text || "");
+    const fragmentText = String(fragment?.text ?? "");
     const emoteData = fragment?.emote || fragment?.emoteData || null;
-    const emoteId = emoteData?.id || emoteData?.emoteID || fragment?.emoteID || fragment?.emoteId || "";
-    const emoteName = emoteData?.name || fragment?.text || "Twitch emote";
+    const emoteId = emoteData?.id || emoteData?.emoteID || emoteData?.emoteId || fragment?.emoteID || fragment?.emoteId || "";
+    const emoteName = emoteData?.name || emoteData?.token || fragmentText || "emote";
     const start = text.length;
     text += fragmentText;
-    if (emoteId && fragmentText) {
+    if (emoteId) {
+      const customUrl = emoteData?.url || fragment?.url || "";
       emotes.push({
-        id: String(emoteId), name: String(emoteName), start,
-        end: text.length - 1,
-        url: `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(String(emoteId))}/default/dark/2.0`
+        id: String(emoteId),
+        name: String(emoteName),
+        start,
+        end: Math.max(start, text.length - 1),
+        url: customUrl || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(String(emoteId))}/default/dark/2.0`
+      });
+    }
+  }
+  // fragmentsが空でも node.message.emotes 配列があるケースに対応
+  if (!emotes.length && Array.isArray(node?.message?.emotes)) {
+    const baseText = String(node?.message?.body || text || "");
+    if (!text) text = baseText;
+    for (const em of node.message.emotes) {
+      const eid = em?.id || em?.emoteID || "";
+      if (!eid) continue;
+      const s = Number(em?.start ?? 0);
+      const e = Number(em?.end ?? s);
+      emotes.push({
+        id: String(eid),
+        name: String(em?.name || baseText.slice(s, e + 1) || "emote"),
+        start: Number.isFinite(s) ? s : 0,
+        end: Number.isFinite(e) ? e : 0,
+        url: `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(String(eid))}/default/dark/2.0`
       });
     }
   }
   const rawText = text;
   const leadingTrim = (rawText.match(/^\s*/) || [""])[0].length;
   text = rawText.trim();
-  // trim()で先頭空白が消えた場合もemote位置を正規化する。
-  const normalizedEmotes = emotes.map(e => ({ ...e, start: e.start - leadingTrim, end: e.end - leadingTrim })).filter(e => e.start >= 0 && e.start < text.length && e.end < text.length);
+  const normalizedEmotes = emotes
+    .map(e => ({
+      ...e,
+      start: Math.max(0, e.start - leadingTrim),
+      end: Math.max(0, e.end - leadingTrim)
+    }))
+    .filter(e => e.id || e.url);
   const offsetSec = Number(node?.contentOffsetSeconds);
-  const key = node?.id ? String(node.id) : `${offsetSec}|${node?.commenter?.login || node?.commenter?.displayName || ""}|${text}`;
+  const seq = ++vodGlobalSeq;
+  const key = node?.id ? String(node.id) : `${offsetSec}|${seq}|${node?.commenter?.login || node?.commenter?.displayName || ""}|${text}`;
   return {
     key,
+    seq,
     offsetSec: Number.isFinite(offsetSec) ? offsetSec : 0,
     username: node?.commenter?.displayName || node?.commenter?.login || "viewer",
     color: node?.message?.userColor || "",
@@ -2189,7 +2220,7 @@ function normalizeVodComment(node) {
 
 function mergeVodCommentPage(page) {
   if (!page.length) return;
-  page.sort((a, b) => a.offsetSec - b.offsetSec);
+  page.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
   const known = new Set(vodComments.map(c => c.key));
   const unique = page.filter(c => {
     if (known.has(c.key)) return false;
@@ -2197,22 +2228,10 @@ function mergeVodCommentPage(page) {
     return true;
   });
   if (!unique.length) return;
-  // Workerの時間指定ページは通常時刻順だが、境界の重複・順序揺れにも対応する。
-  if (!vodComments.length || unique[0].offsetSec >= vodComments[vodComments.length - 1].offsetSec) {
-    vodComments.push(...unique);
-  } else {
-    const merged = [];
-    let i = 0, j = 0;
-    while (i < vodComments.length && j < unique.length) {
-      if (vodComments[i].offsetSec <= unique[j].offsetSec) merged.push(vodComments[i++]);
-      else merged.push(unique[j++]);
-    }
-    merged.push(...vodComments.slice(i), ...unique.slice(j));
-    vodComments = merged;
-  }
+  const combined = vodComments.concat(unique);
+  combined.sort((a, b) => (a.offsetSec - b.offsetSec) || (a.seq - b.seq));
+  vodComments = combined;
   vodLoadedThroughSec = Math.max(vodLoadedThroughSec, ...unique.map(c => c.offsetSec));
-  // ページ統合で配列内の位置が変わった場合、再生カーソルを現在時刻から再計算。
-  // すでに表示したコメントはrendered keyで二重表示を防ぐ。
   if (vodLastSeekSec >= 0) vodCommentIndex = findVodCommentIndexAtOrAfter(vodLastSeekSec);
 }
 
@@ -2379,3 +2398,19 @@ function startVodReplayLoop(videoId) {
     }
   }, VOD_REPLAY_INTERVAL_MS);
 }
+
+
+window.__TCP_DEBUG__ = {
+  getVersion: () => APP_VERSION,
+  getVodState: () => ({
+    playbackMode,
+    currentVideoId,
+    count: vodComments.length,
+    index: vodCommentIndex,
+    loadedThroughSec: vodLoadedThroughSec,
+    fetchDone: vodFetchDone,
+    lastSeekSec: vodLastSeekSec,
+    sampleRaw: vodLastRawSample,
+    sampleNormalized: vodComments.slice(-3)
+  })
+};

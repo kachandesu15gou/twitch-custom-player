@@ -1528,3 +1528,45 @@ button {
 }
 #view-player.is-vod .vod-chat-panel[hidden] { display: none !important; }
 #view-player.is-vod .danmaku-layer { z-index: 24; }
+
+
+/* ===== v9.7.7 上部ぼやけゾーン回避・全画面UI再編 ===== */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --top-blur-guard: calc(var(--safe-top) + 18px);
+}
+
+.home-header,
+.browse-header {
+  padding-top: calc(var(--top-blur-guard) + 10px) !important;
+  background: var(--bg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.player-topbar,
+.channel-topbar {
+  position: relative;
+  z-index: 40;
+  padding-top: calc(var(--top-blur-guard) + 6px) !important;
+  padding-bottom: 10px !important;
+  background: var(--bg) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.page-view {
+  padding-top: 0;
+}
+
+.stats-overlay {
+  top: calc(var(--safe-top) + 8px);
+}
+
+.live-toast-container {
+  top: calc(var(--safe-top) + 10px);
+}
+
+.landscape-overlay.is-os-landscape .landscape-stage {
+  padding-top: var(--safe-top);
+}
