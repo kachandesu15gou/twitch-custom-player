@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.7";
+const APP_VERSION = "v9.7.8";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1016,6 +1016,21 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   chatFrame.hidden = true;
   chatFrame.src = "about:blank";
   chatPlaceholder.classList.add("is-hidden");
+  if (settings.thirdPartyEmotes && currentChannel) {
+    (async () => {
+      try {
+        let rid = (activeChannelInfo && normalizeChannel(activeChannelInfo.login) === currentChannel) ? activeChannelInfo.id : "";
+        if (!rid) {
+          const uRes = await twitchApiFetch(`users?login=${encodeURIComponent(currentChannel)}`);
+          rid = uRes?.data?.[0]?.id || "";
+        }
+        if (rid && seq === channelLoadSeq) {
+          currentRoomId = rid;
+          await loadThirdPartyEmotes(rid);
+        }
+      } catch {}
+    })();
+  }
   startVodReplayLoop(vid);
   playerPlaceholder.classList.add("is-hidden");
   setStatus(`アーカイブを読み込み中...`);
@@ -2125,11 +2140,39 @@ function appendVodChatMessage(comment) {
 
   const txt = document.createElement("span");
   txt.className = "vod-chat-text";
-  const emotes = Array.isArray(comment.emotes) ? comment.emotes : [];
+  const text = String(comment.text || "");
+  const emotes = Array.isArray(comment.emotes)
+    ? [...comment.emotes].sort((a, b) => a.start - b.start)
+    : [];
+
+  const appendTextWithThirdPartyEmotes = (segment) => {
+    if (!segment) return;
+    if (!settings.thirdPartyEmotes || !thirdPartyEmotes || !thirdPartyEmotes.size) {
+      txt.appendChild(document.createTextNode(segment));
+      return;
+    }
+    for (const part of segment.split(/(\s+)/)) {
+      if (!part) continue;
+      const thirdPartyUrl = thirdPartyEmotes.get(part);
+      if (thirdPartyUrl) {
+        const img = document.createElement("img");
+        img.className = "vod-chat-emote";
+        img.src = thirdPartyUrl;
+        img.alt = part;
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.addEventListener("error", () => img.replaceWith(document.createTextNode(part)), { once: true });
+        txt.appendChild(img);
+      } else {
+        txt.appendChild(document.createTextNode(part));
+      }
+    }
+  };
+
   let cursor = 0;
   for (const em of emotes) {
     if (!Number.isInteger(em.start) || !Number.isInteger(em.end) || em.start < cursor || em.end < em.start) continue;
-    if (em.start > cursor) txt.appendChild(document.createTextNode(comment.text.slice(cursor, em.start)));
+    if (em.start > cursor) appendTextWithThirdPartyEmotes(text.slice(cursor, em.start));
     const img = document.createElement("img");
     img.className = "vod-chat-emote";
     img.src = em.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
@@ -2140,8 +2183,8 @@ function appendVodChatMessage(comment) {
     txt.appendChild(img);
     cursor = em.end + 1;
   }
-  if (cursor < comment.text.length) txt.appendChild(document.createTextNode(comment.text.slice(cursor)));
-  if (!comment.text && !emotes.length) txt.textContent = "";
+  if (cursor < text.length) appendTextWithThirdPartyEmotes(text.slice(cursor));
+  if (!text && !emotes.length) txt.textContent = "";
 
   row.appendChild(t);
   row.appendChild(u);
