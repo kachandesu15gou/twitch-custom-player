@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.5";
+const APP_VERSION = "v9.7.6";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -958,9 +958,22 @@ function buildDirectChatFallback(channel) {
 
 let channelLoadSeq = 0, activeChatChannel = "", activePlayerChannel = "";
 
+function destroyTwitchPlayerInstance() {
+  playerReady = false;
+  activePlayerChannel = "";
+  pendingChannel = "";
+  if (twitchPlayer && typeof twitchPlayer.destroy === "function") {
+    try { twitchPlayer.destroy(); } catch {}
+  }
+  twitchPlayer = null;
+  if (playerBox) playerBox.innerHTML = "";
+}
+
 function createTwitchPlayerInstance(channel) {
-  playerReady = false; activePlayerChannel = channel; playerBox.innerHTML = "";
-  twitchPlayer = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", channel, parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  destroyTwitchPlayerInstance();
+  activePlayerChannel = channel;
+  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", channel, parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  twitchPlayer = instance;
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
     if (playbackMode === "live") {
@@ -975,8 +988,9 @@ function createTwitchPlayerInstance(channel) {
 }
 
 function createTwitchVideoPlayerInstance(videoId) {
-  playerReady = false; activePlayerChannel = ""; playerBox.innerHTML = "";
-  twitchPlayer = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  destroyTwitchPlayerInstance();
+  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  twitchPlayer = instance;
   twitchPlayer.addEventListener(window.Twitch.Player.READY, () => {
     playerReady = true;
     try { twitchPlayer.play(); } catch {}
@@ -1118,6 +1132,20 @@ function parseEmotesTag(t) {
   }
   return list.sort((a, b) => a.start - b.start);
 }
+function createEmoteImgElement(emote, heightPx, className) {
+  const img = document.createElement("img");
+  img.className = className;
+  img.src = emote.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(emote.id)}/default/dark/2.0`;
+  img.alt = emote.name || "emote";
+  img.loading = "eager";
+  img.decoding = "async";
+  if (heightPx) img.style.height = `${heightPx}px`;
+  img.addEventListener("error", () => {
+    img.replaceWith(document.createTextNode(emote.name || ""));
+  }, { once: true });
+  return img;
+}
+
 function buildDanmakuBody(text, emotes) {
   const body = document.createElement("span"); body.className = "danmaku-body";
   const h = Math.round(settings.size * Number(settings.emoteScale ?? 1.15));
@@ -1125,16 +1153,15 @@ function buildDanmakuBody(text, emotes) {
     if (!c) return; if (!settings.thirdPartyEmotes || !thirdPartyEmotes.size) { body.appendChild(document.createTextNode(c)); return; }
     for (const tok of c.split(/(\s+)/)) {
       const u = thirdPartyEmotes.get(tok);
-      if (u) { const img = document.createElement("img"); img.className = "danmaku-emote"; img.src = u; img.alt = tok; img.style.height = `${h}px`; body.appendChild(img); }
+      if (u) { body.appendChild(createEmoteImgElement({ url: u, name: tok }, h, "danmaku-emote")); }
       else body.appendChild(document.createTextNode(tok));
     }
   };
   let cur = 0;
   for (const em of emotes || []) {
     if (em.start < cur) continue; if (em.start > cur) addTxt(text.slice(cur, em.start));
-    const img = document.createElement("img"); img.className = "danmaku-emote";
-    img.src = `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`; img.alt = ""; img.style.height = `${h}px`;
-    body.appendChild(img); cur = em.end + 1;
+    body.appendChild(createEmoteImgElement(em, h, "danmaku-emote"));
+    cur = em.end + 1;
   }
   if (cur < text.length) addTxt(text.slice(cur)); return body;
 }
@@ -2328,6 +2355,7 @@ function startVodReplayLoop(videoId) {
       if (curSec > vodLoadedThroughSec + 30 && !vodFetchDone) {
         if (vodFetchController) { try { vodFetchController.abort(); } catch {} }
         vodFetchGeneration += 1;
+        vodLoadedThroughSec = curSec - 1;
         const nextGeneration = vodFetchGeneration;
         vodFetchTask = fetchVodCommentsBestEffort(videoId, curSec, nextGeneration);
       }
