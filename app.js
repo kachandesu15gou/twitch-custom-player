@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.4";
+const APP_VERSION = "v9.7.5";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1924,8 +1924,17 @@ let vodCommentsReady = false;
 let vodCommentIndex = 0;
 let vodReplayTimerId = null;
 let vodLastSeekSec = -1;
+let vodLastClockSampleMs = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
+let vodFetchGeneration = 0;
+let vodFetchController = null;
+let vodFetchDone = false;
+let vodLoadedThroughSec = -1;
+let vodFetchTask = null;
+const VOD_PREFETCH_AHEAD_SEC = 120;
+const VOD_PREFETCH_RESUME_GAP_SEC = 45;
+const VOD_REPLAY_INTERVAL_MS = 120;
 
 async function fetchAllFollowedChannels(userId) {
   const results = [];
@@ -2057,7 +2066,15 @@ function stopVodReplayLoop() {
     clearInterval(vodReplayTimerId);
     vodReplayTimerId = null;
   }
+  vodFetchGeneration += 1;
+  if (vodFetchController) {
+    try { vodFetchController.abort(); } catch {}
+    vodFetchController = null;
+  }
+  vodFetchTask = null;
+  vodFetchDone = false;
   vodLastSeekSec = -1;
+  vodLastClockSampleMs = 0;
 }
 
 function appendVodChatMessage(comment) {
@@ -2079,128 +2096,178 @@ function appendVodChatMessage(comment) {
 
   const txt = document.createElement("span");
   txt.className = "vod-chat-text";
-  txt.textContent = comment.text || "";
+  const emotes = Array.isArray(comment.emotes) ? comment.emotes : [];
+  let cursor = 0;
+  for (const em of emotes) {
+    if (!Number.isInteger(em.start) || !Number.isInteger(em.end) || em.start < cursor || em.end < em.start) continue;
+    if (em.start > cursor) txt.appendChild(document.createTextNode(comment.text.slice(cursor, em.start)));
+    const img = document.createElement("img");
+    img.className = "vod-chat-emote";
+    img.src = em.url || `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(em.id)}/default/dark/2.0`;
+    img.alt = em.name || "Twitch emote";
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.addEventListener("error", () => img.replaceWith(document.createTextNode(em.name || "")), { once: true });
+    txt.appendChild(img);
+    cursor = em.end + 1;
+  }
+  if (cursor < comment.text.length) txt.appendChild(document.createTextNode(comment.text.slice(cursor)));
+  if (!comment.text && !emotes.length) txt.textContent = "";
 
   row.appendChild(t);
   row.appendChild(u);
   row.appendChild(txt);
   vodChatMessages.appendChild(row);
-  while (vodChatMessages.children.length > 150) {
-    vodChatMessages.firstElementChild.remove();
-  }
+  while (vodChatMessages.children.length > 150) vodChatMessages.firstElementChild.remove();
   vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
 }
 
 const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
 
-async function fetchVodCommentsBestEffort(videoId) {
-  vodComments = [];
-  vodCommentsReady = false;
-  vodCommentIndex = 0;
-  vodRenderedCommentKeys = new Set();
-  vodChatUnavailableReason = "";
-
-  // カーソル方式はIntegrityCheckFailedになるため、取得済み末尾の
-  // contentOffsetSeconds + 1 を次の開始位置として時間指定で取得する。
-  // 無限ループ・重複取得を防ぐため、ページ数と進行状況を検査する。
-  const MAX_PAGES = 300;
-  const seenCommentIds = new Set();
-  let offset = 0;
-  let pageCount = 0;
-  let lastProgressOffset = -1;
-
-  try {
-    while (pageCount < MAX_PAGES) {
-      const params = new URLSearchParams({
-        videoId: String(videoId),
-        offset: String(Math.floor(offset))
+function normalizeVodComment(node) {
+  const fragments = Array.isArray(node?.message?.fragments) ? node.message.fragments : [];
+  let text = "";
+  const emotes = [];
+  for (const fragment of fragments) {
+    const fragmentText = String(fragment?.text || "");
+    const emoteData = fragment?.emote || fragment?.emoteData || null;
+    const emoteId = emoteData?.id || emoteData?.emoteID || fragment?.emoteID || fragment?.emoteId || "";
+    const emoteName = emoteData?.name || fragment?.text || "Twitch emote";
+    const start = text.length;
+    text += fragmentText;
+    if (emoteId && fragmentText) {
+      emotes.push({
+        id: String(emoteId), name: String(emoteName), start,
+        end: text.length - 1,
+        url: `https://static-cdn.jtvnw.net/emoticons/v2/${encodeURIComponent(String(emoteId))}/default/dark/2.0`
       });
-      const res = await fetch(`${VOD_CHAT_PROXY_URL}/?${params.toString()}`);
+    }
+  }
+  const rawText = text;
+  const leadingTrim = (rawText.match(/^\s*/) || [""])[0].length;
+  text = rawText.trim();
+  // trim()で先頭空白が消えた場合もemote位置を正規化する。
+  const normalizedEmotes = emotes.map(e => ({ ...e, start: e.start - leadingTrim, end: e.end - leadingTrim })).filter(e => e.start >= 0 && e.start < text.length && e.end < text.length);
+  const offsetSec = Number(node?.contentOffsetSeconds);
+  const key = node?.id ? String(node.id) : `${offsetSec}|${node?.commenter?.login || node?.commenter?.displayName || ""}|${text}`;
+  return {
+    key,
+    offsetSec: Number.isFinite(offsetSec) ? offsetSec : 0,
+    username: node?.commenter?.displayName || node?.commenter?.login || "viewer",
+    color: node?.message?.userColor || "",
+    text,
+    emotes: normalizedEmotes
+  };
+}
+
+function mergeVodCommentPage(page) {
+  if (!page.length) return;
+  page.sort((a, b) => a.offsetSec - b.offsetSec);
+  const known = new Set(vodComments.map(c => c.key));
+  const unique = page.filter(c => {
+    if (known.has(c.key)) return false;
+    known.add(c.key);
+    return true;
+  });
+  if (!unique.length) return;
+  // Workerの時間指定ページは通常時刻順だが、境界の重複・順序揺れにも対応する。
+  if (!vodComments.length || unique[0].offsetSec >= vodComments[vodComments.length - 1].offsetSec) {
+    vodComments.push(...unique);
+  } else {
+    const merged = [];
+    let i = 0, j = 0;
+    while (i < vodComments.length && j < unique.length) {
+      if (vodComments[i].offsetSec <= unique[j].offsetSec) merged.push(vodComments[i++]);
+      else merged.push(unique[j++]);
+    }
+    merged.push(...vodComments.slice(i), ...unique.slice(j));
+    vodComments = merged;
+  }
+  vodLoadedThroughSec = Math.max(vodLoadedThroughSec, ...unique.map(c => c.offsetSec));
+  // ページ統合で配列内の位置が変わった場合、再生カーソルを現在時刻から再計算。
+  // すでに表示したコメントはrendered keyで二重表示を防ぐ。
+  if (vodLastSeekSec >= 0) vodCommentIndex = findVodCommentIndexAtOrAfter(vodLastSeekSec);
+}
+
+async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation = vodFetchGeneration) {
+  const controller = new AbortController();
+  vodFetchController = controller;
+  const MAX_PAGES = 300;
+  const seenPageKeys = new Set();
+  let offset = Math.max(0, Math.floor(Number(startOffset) || 0));
+  let pageCount = 0;
+  let lastProgressOffset = offset - 1;
+  try {
+    while (pageCount < MAX_PAGES && generation === vodFetchGeneration && !controller.signal.aborted) {
+      let currentSec = offset;
+      try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? offset) || offset; } catch {}
+      // 現在位置から十分先まで読み込めたら待機し、再生に合わせて次ページを先読みする。
+      if (vodLoadedThroughSec >= 0 && vodLoadedThroughSec > currentSec + VOD_PREFETCH_AHEAD_SEC) {
+        await new Promise(resolve => setTimeout(resolve, 650));
+        if (generation !== vodFetchGeneration || controller.signal.aborted) break;
+        try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? currentSec) || currentSec; } catch {}
+        if (currentSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
+          offset = Math.max(offset, Math.floor(vodLoadedThroughSec) + 1);
+        } else {
+          continue;
+        }
+      }
+      const params = new URLSearchParams({ videoId: String(videoId), offset: String(Math.floor(offset)) });
+      const res = await fetch(`${VOD_CHAT_PROXY_URL}/?${params.toString()}`, { signal: controller.signal, cache: "no-store" });
       if (!res.ok) {
         vodChatUnavailableReason = `プロキシ応答エラー (${res.status})`;
         break;
       }
-
       const json = await res.json();
+      if (generation !== vodFetchGeneration) return;
       if (Array.isArray(json?.errors) && json.errors.length) {
-        const message = json.errors.map((e) => e?.message).filter(Boolean).join(" / ");
-        vodChatUnavailableReason = message || "Twitchからチャットを取得できませんでした";
+        vodChatUnavailableReason = json.errors.map(e => e?.message).filter(Boolean).join(" / ") || "Twitchからチャットを取得できませんでした";
         break;
       }
-
       const comments = json?.data?.video?.comments;
       if (!comments) {
         vodChatUnavailableReason = "このアーカイブのチャットデータが見つかりませんでした";
         break;
       }
-
       const edges = Array.isArray(comments.edges) ? comments.edges : [];
-      if (!edges.length) break;
-
+      if (!edges.length) { vodFetchDone = true; break; }
+      const page = [];
       let maxOffset = offset;
       for (const edge of edges) {
         const node = edge?.node;
         if (!node) continue;
-        const nodeOffset = Number(node.contentOffsetSeconds);
-        if (Number.isFinite(nodeOffset)) maxOffset = Math.max(maxOffset, nodeOffset);
-
-        // TwitchコメントIDを優先して重複を除外。IDがない場合は内容と時刻で判定。
-        const commentKey = node.id
-          ? String(node.id)
-          : `${nodeOffset}|${node.commenter?.login || node.commenter?.displayName || ""}|${(node.message?.fragments || []).map((f) => f?.text || "").join("")}`;
-        if (seenCommentIds.has(commentKey)) continue;
-        seenCommentIds.add(commentKey);
-
-        const text = (node?.message?.fragments || [])
-          .map((fragment) => fragment?.text || "")
-          .join("")
-          .trim();
-        if (!text) continue;
-        vodComments.push({
-          key: commentKey,
-          offsetSec: Number.isFinite(nodeOffset) ? nodeOffset : 0,
-          username: node.commenter?.displayName || node.commenter?.login || "viewer",
-          color: node.message?.userColor || "",
-          text
-        });
+        const normalized = normalizeVodComment(node);
+        if (Number.isFinite(normalized.offsetSec)) maxOffset = Math.max(maxOffset, normalized.offsetSec);
+        if (normalized.text || normalized.emotes.length) page.push(normalized);
       }
-
-      pageCount += 1;
-      // 全ページ取得後に時刻順へ整列してから再生ループへ渡す。
-      // 取得途中の配列を再生側が読むと、sort()で位置がずれるため待機する。
-      if (vodChatStatus) {
-        vodChatStatus.textContent = `アーカイブチャット取得中…（${vodComments.length}件）`;
-      }
-
-      // 次ページは最後に確認できたコメント時刻の次の秒から取得する。
-      // 時刻が進まない場合は重複リクエストを避けて停止する。
-      if (maxOffset <= lastProgressOffset || maxOffset < offset) {
-        vodChatUnavailableReason = "コメント取得位置が進まないため、重複を避けて停止しました。";
+      const pageKey = `${offset}:${maxOffset}:${edges.length}`;
+      if (seenPageKeys.has(pageKey) || maxOffset <= lastProgressOffset) {
+        vodChatUnavailableReason = "コメント取得位置が進まないため、重複取得を停止しました。";
         break;
       }
+      seenPageKeys.add(pageKey);
+      mergeVodCommentPage(page);
+      pageCount += 1;
       lastProgressOffset = maxOffset;
       offset = Math.floor(maxOffset) + 1;
-
-      if (comments.pageInfo?.hasNextPage === false) break;
-      // ページのコメントが要求位置より先まで返っていれば、次の位置から継続。
-      // hasNextPageが欠落していても時間指定方式で継続できるようにする。
+      // 1ページ目が届いた時点で同期を開始。以降はバックグラウンドで先読みする。
+      vodCommentsReady = true;
+      if (vodChatStatus) vodChatStatus.textContent = `アーカイブチャット先読み中…（${vodComments.length}件）`;
+      if (comments.pageInfo?.hasNextPage === false) { vodFetchDone = true; break; }
     }
-
-    vodComments.sort((a, b) => a.offsetSec - b.offsetSec);
-    if (pageCount >= MAX_PAGES) {
-      vodChatUnavailableReason = "安全上の取得上限に達しました。取得済みチャットを表示します。";
-    }
-    if (!vodComments.length && !vodChatUnavailableReason) {
-      vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
-    }
-  } catch {
-    vodChatUnavailableReason = "プロキシ通信に失敗しました";
+    if (pageCount >= MAX_PAGES) vodChatUnavailableReason = "安全上の取得上限に達しました。取得済みチャットを表示します。";
+    if (!vodComments.length && !vodChatUnavailableReason) vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
+  } catch (error) {
+    if (error?.name !== "AbortError" && generation === vodFetchGeneration) vodChatUnavailableReason = "プロキシ通信に失敗しました";
   } finally {
-    // 取得中に再生ループが配列を消費すると、最後のsort()でindexがずれる。
-    // 全ページの取得・ソートが終わってから再生位置との同期を開始する。
-    vodCommentsReady = true;
+    if (generation === vodFetchGeneration) {
+      vodCommentsReady = true;
+      if (vodFetchController === controller) vodFetchController = null;
+      if (vodChatStatus && vodChatUnavailableReason) vodChatStatus.textContent = `${vodChatUnavailableReason}（${vodComments.length}件取得済み）`;
+    }
   }
 }
+
 function findVodCommentIndexAtOrAfter(seconds) {
   // offsetSec が昇順の vodComments から、指定時刻以上の最初の要素を探す。
   let low = 0;
@@ -2215,37 +2282,38 @@ function findVodCommentIndexAtOrAfter(seconds) {
 
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
+  const generation = vodFetchGeneration;
+  vodComments = [];
+  vodCommentsReady = false;
+  vodFetchDone = false;
+  vodLoadedThroughSec = -1;
+  vodChatUnavailableReason = "";
   vodRenderedCommentKeys = new Set();
   vodCommentIndex = 0;
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
-  if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中...";
+  if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中…";
 
-  fetchVodCommentsBestEffort(videoId).then(() => {
-    if (playbackMode !== "vod" || currentVideoId !== videoId) return;
-    vodCommentIndex = 0;
-    if (vodChatStatus) {
-      vodChatStatus.textContent = vodComments.length
-        ? `アーカイブチャット同期中（${vodComments.length}件取得）`
-        : (vodChatUnavailableReason || "このアーカイブの過去チャットは取得できませんでした。");
-    }
-  });
-
+  vodFetchTask = fetchVodCommentsBestEffort(videoId, 0, generation);
   vodReplayTimerId = setInterval(() => {
     if (playbackMode !== "vod" || !twitchPlayer || !playerReady || !vodCommentsReady) return;
     let curSec = 0;
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
     if (!Number.isFinite(curSec) || curSec < 0) return;
 
-    // 初回は先頭から。再生中に大きく時刻が飛んだ場合だけシークとして扱う。
+    const now = performance.now();
+    const elapsed = vodLastClockSampleMs ? Math.max(0, (now - vodLastClockSampleMs) / 1000) : 0;
+    let rate = 1;
+    try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
+    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + elapsed * (Number.isFinite(rate) && rate > 0 ? rate : 1);
+    // 経過時間に対する再生位置のズレで判定し、単純な3秒差による誤検出を避ける。
+    const wasSeek = vodLastSeekSec >= 0 && (curSec < vodLastSeekSec - 0.75 || Math.abs(curSec - expected) > 2.25);
     const isInitialSync = vodLastSeekSec < 0;
-    const wasSeek = !isInitialSync && Math.abs(curSec - vodLastSeekSec) > 3;
     if (isInitialSync || wasSeek) {
       if (vodChatMessages) vodChatMessages.innerHTML = "";
       clearAllDanmaku();
-
-      // 初回同期・シーク時とも、現在位置より前のコメントを弾幕として一気に再生しない。
-      // チャット欄には直近60秒分だけを履歴として復元する。
+      // シーク後は新しい再生区間として扱い、以前の再生で付いた重複防止キーを破棄。
+      vodRenderedCommentKeys = new Set();
       const historyStart = Math.max(0, curSec - 60);
       const historyIndex = findVodCommentIndexAtOrAfter(historyStart);
       const resumeIndex = findVodCommentIndexAtOrAfter(curSec);
@@ -2256,11 +2324,18 @@ function startVodReplayLoop(videoId) {
         vodRenderedCommentKeys.add(c.key);
       }
       vodCommentIndex = resumeIndex;
+      // 読み込み済み範囲より先へ飛んだ場合は、その位置から取得を再開する。
+      if (curSec > vodLoadedThroughSec + 30 && !vodFetchDone) {
+        if (vodFetchController) { try { vodFetchController.abort(); } catch {} }
+        vodFetchGeneration += 1;
+        const nextGeneration = vodFetchGeneration;
+        vodFetchTask = fetchVodCommentsBestEffort(videoId, curSec, nextGeneration);
+      }
     }
     vodLastSeekSec = curSec;
+    vodLastClockSampleMs = now;
 
-    // 時刻順の配列をカーソルで前進させる。毎回全コメントを走査しない。
-    // 同じ時刻に複数コメントがある場合も、再生時間に到達した分をすべて処理する。
+    // 取得済みコメントはカーソルで順次処理。ページ追加中も全件走査しない。
     while (vodCommentIndex < vodComments.length) {
       const c = vodComments[vodCommentIndex];
       if (c.offsetSec > curSec) break;
@@ -2269,12 +2344,10 @@ function startVodReplayLoop(videoId) {
       vodRenderedCommentKeys.add(c.key);
       if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
       appendVodChatMessage(c);
-      if (settings.enabled) {
-        spawnDanmaku(c.text, [], { username: c.username, color: c.color });
-      }
+      if (settings.enabled) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
     }
-    if (vodChatStatus && vodComments.length && !vodChatUnavailableReason) {
-      vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得）`;
+    if (vodChatStatus && !vodChatUnavailableReason) {
+      vodChatStatus.textContent = `アーカイブチャット同期中（${vodComments.length}件取得済み${vodFetchDone ? "・取得完了" : "・先読み中"}）`;
     }
-  }, 350);
+  }, VOD_REPLAY_INTERVAL_MS);
 }
