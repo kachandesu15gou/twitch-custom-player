@@ -1460,7 +1460,6 @@ function syncOrientationMode() {
 }
 function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
-  vodLastClockSampleMs = 0;
   landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
@@ -1472,7 +1471,6 @@ function enterLandscape() {
 }
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
-  vodLastClockSampleMs = 0;
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
   if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
