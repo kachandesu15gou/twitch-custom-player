@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.17";
+const APP_VERSION = "v9.7.18";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2018,6 +2018,9 @@ let vodLastClockSampleMs = 0;
 // Twitch Player SDK の再生時刻が横画面移行後に固まる場合の補助時計。
 let vodClockLastApiSec = -1;
 let vodClockLastApiAt = 0;
+// シーク検知用にSDKから返る生の再生時刻も別途追跡する。
+let vodLastRawApiSec = -1;
+let vodLastRawApiAt = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
 let vodCommentKeySet = new Set();
@@ -2180,6 +2183,8 @@ function stopVodReplayLoop() {
   vodLastClockSampleMs = 0;
   vodClockLastApiSec = -1;
   vodClockLastApiAt = 0;
+  vodLastRawApiSec = -1;
+  vodLastRawApiAt = 0;
 }
 
 function appendVodChatMessage(comment) {
@@ -2490,6 +2495,8 @@ function startVodReplayLoop(videoId) {
   vodRenderedCommentKeys = new Set();
   vodCommentKeySet = new Set();
   vodCommentIndex = 0;
+  vodLastRawApiSec = -1;
+  vodLastRawApiAt = 0;
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
   if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中…";
@@ -2506,10 +2513,30 @@ function startVodReplayLoop(videoId) {
     const elapsed = vodLastClockSampleMs ? Math.max(0, (now - vodLastClockSampleMs) / 1000) : 0;
     let rate = 1;
     try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
-    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + elapsed * (Number.isFinite(rate) && rate > 0 ? rate : 1);
-    // 経過時間に対する再生位置のズレで判定し、単純な3秒差による誤検出を避ける。
-    const wasSeek = vodLastSeekSec >= 0 && (curSec < vodLastSeekSec - 0.75 || Math.abs(curSec - expected) > 2.25);
+    if (!Number.isFinite(rate) || rate <= 0) rate = 1;
+    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + elapsed * rate;
+
+    // 補助時計で補正した時刻だけでなく、SDKの生時刻も比較する。
+    // シークバー操作直後に補助時計が古い時刻を返すケースでも、SDKが位置を
+    // 更新したフレームで確実にシークとして扱えるようにする。
+    let rawApiSec = NaN;
+    try { rawApiSec = Number(twitchPlayer.getCurrentTime?.()); } catch {}
+    const rawElapsed = vodLastRawApiAt ? Math.max(0, (now - vodLastRawApiAt) / 1000) : 0;
+    const rawExpected = vodLastRawApiSec < 0 ? rawApiSec : vodLastRawApiSec + rawElapsed * rate;
+    const rawMoved = Number.isFinite(rawApiSec) && vodLastRawApiSec >= 0 && Math.abs(rawApiSec - vodLastRawApiSec) > 0.35;
+    const rawSeek = rawMoved && (rawApiSec < vodLastRawApiSec - 0.75 || Math.abs(rawApiSec - rawExpected) > 2.25);
+
+    // 経過時間に対する再生位置のズレ、またはSDK生時刻の不連続で判定。
+    const wasSeek = vodLastSeekSec >= 0 && (
+      curSec < vodLastSeekSec - 0.75 ||
+      Math.abs(curSec - expected) > 2.25 ||
+      rawSeek
+    );
     const isInitialSync = vodLastSeekSec < 0;
+    if (Number.isFinite(rawApiSec)) {
+      vodLastRawApiSec = rawApiSec;
+      vodLastRawApiAt = now;
+    }
     if (isInitialSync || wasSeek) {
       if (vodChatMessages) vodChatMessages.innerHTML = "";
       clearAllDanmaku();
