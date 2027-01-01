@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.27";
+const APP_VERSION = "v9.7.28";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2036,6 +2036,56 @@ const followingAllWrap = document.getElementById("following-all-wrap");
 const followingAllList = document.getElementById("following-all-list");
 const vodChatPanel = document.getElementById("vod-chat-panel");
 const vodChatStatus = document.getElementById("vod-chat-status");
+const vodChatPanel = document.getElementById("vod-chat-panel");
+const vodChatTimeToggle = document.getElementById("vod-chat-time-toggle");
+const VOD_SHOW_TIME_KEY = "tcp_vod_show_time";
+
+function applyVodTimeVisibility(show) {
+  if (vodChatPanel) vodChatPanel.classList.toggle("hide-time", !show);
+  if (vodChatTimeToggle) vodChatTimeToggle.checked = show;
+}
+
+try {
+  const savedShowTime = localStorage.getItem(VOD_SHOW_TIME_KEY);
+  applyVodTimeVisibility(savedShowTime === null ? true : savedShowTime === "1");
+} catch {
+  applyVodTimeVisibility(true);
+}
+
+if (vodChatTimeToggle) {
+  vodChatTimeToggle.addEventListener("change", () => {
+    const show = vodChatTimeToggle.checked;
+    applyVodTimeVisibility(show);
+    try { localStorage.setItem(VOD_SHOW_TIME_KEY, show ? "1" : "0"); } catch {}
+  });
+}
+
+const TWITCH_DEFAULT_COLORS = [
+  "#FF0000", "#0000FF", "#008000", "#B22222", "#FF7F50",
+  "#9ACD32", "#FF4500", "#2E8B57", "#DAA520", "#D2691E",
+  "#5F9EA0", "#1E90FF", "#FF69B4", "#8A2BE2", "#00FF7F"
+];
+
+function ensureReadableColor(hex) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (lum >= 0.35) return hex;
+  const boost = (v) => Math.min(255, Math.round(v + (255 - v) * 0.45));
+  return `#${[boost(r), boost(g), boost(b)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function getTwitchUserColor(username, apiColor) {
+  let color = apiColor && /^#[0-9a-f]{6}$/i.test(apiColor) ? apiColor : "";
+  if (!color) {
+    const s = String(username || "");
+    let hash = 0;
+    for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash) + s.charCodeAt(i);
+    color = TWITCH_DEFAULT_COLORS[Math.abs(hash) % TWITCH_DEFAULT_COLORS.length];
+  }
+  return ensureReadableColor(color);
+}
 const vodChatMessages = document.getElementById("vod-chat-messages");
 const vodChatLatestBtn = document.getElementById("vod-chat-latest-btn");
 
@@ -2239,7 +2289,7 @@ function appendVodChatMessage(comment) {
   const u = document.createElement("span");
   u.className = "vod-chat-user";
   u.textContent = comment.isSystem ? "通知" : (comment.username || "viewer");
-  if (!comment.isSystem && comment.color) u.style.color = comment.color;
+  if (!comment.isSystem) u.style.color = getTwitchUserColor(comment.username, comment.color);
 
   const txt = document.createElement("span");
   txt.className = "vod-chat-text";

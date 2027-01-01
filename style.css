@@ -1614,20 +1614,98 @@ button {
 }
 .vod-chat-latest-btn[hidden] { display: none !important; }
 
+/* ===== v9.7.28: アーカイブチャット本家寄せ（v9.7.25ベース） ===== */
+.vod-chat-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
 
-/* ===== v9.7.27: PC DevTools mobile emulation temporary framing fix (iPhone untouched) ===== */
-@media (hover: hover) and (pointer: fine) and (max-width: 600px) {
-  #view-player .player-wrap {
-    overflow: hidden;
-  }
-  #view-player .player-container,
-  #view-player .player-box,
-  #view-player #twitch-player,
-  #view-player #twitch-player iframe {
-    width: 100% !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-    left: 0 !important;
-    transform: none !important;
-  }
+.vod-chat-header-row .vod-chat-status {
+  padding: 0;
+  border-bottom: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vod-time-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.vod-time-toggle input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: #3a3a44;
+  position: relative;
+  cursor: pointer;
+  transition: background 0.15s ease;
+  margin: 0;
+}
+
+.vod-time-toggle input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.vod-time-toggle input:checked {
+  background: #9147ff;
+}
+
+.vod-time-toggle input:checked::after {
+  transform: translateX(12px);
+}
+
+/* 文字サイズ少し大きく＆本家のようにインラインで2行目をアカウント名の下へ */
+.vod-chat-messages {
+  font-size: 0.94rem; /* 約15px */
+  gap: 6px;
+}
+
+.vod-chat-row {
+  display: block;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.vod-chat-time {
+  font-size: 0.78rem;
+  margin-right: 6px;
+}
+
+.vod-chat-user {
+  font-weight: 700;
+  margin-right: 5px;
+}
+
+.vod-chat-text {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+/* 時間OFF時は完全に非表示にして左へ詰める */
+.vod-chat-panel.hide-time .vod-chat-time {
+  display: none;
 }
