@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.17";
+const APP_VERSION = "v9.7.15";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -1460,6 +1460,7 @@ function syncOrientationMode() {
 }
 function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
+  vodLastClockSampleMs = 0;
   landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
@@ -1471,6 +1472,7 @@ function enterLandscape() {
 }
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
+  vodLastClockSampleMs = 0;
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
   if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
@@ -2015,9 +2017,6 @@ let vodCommentIndex = 0;
 let vodReplayTimerId = null;
 let vodLastSeekSec = -1;
 let vodLastClockSampleMs = 0;
-// Twitch Player SDK の再生時刻が横画面移行後に固まる場合の補助時計。
-let vodClockLastApiSec = -1;
-let vodClockLastApiAt = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
 let vodCommentKeySet = new Set();
@@ -2029,11 +2028,6 @@ let vodFetchInFlight = false;
 let vodFetchDone = false;
 let vodLoadedThroughSec = -1;
 let vodFetchTask = null;
-// Debug-only heartbeats for diagnosing VOD playback/fetch stalls.
-let vodDebugReplayTickAt = 0;
-let vodDebugFetchLoopAt = 0;
-let vodDebugFetchCurrentSec = -1;
-let vodDebugFetchWaitReason = "";
 const VOD_PREFETCH_AHEAD_SEC = 120;
 const VOD_PREFETCH_RESUME_GAP_SEC = 45;
 const VOD_REPLAY_INTERVAL_MS = 120;
@@ -2178,8 +2172,6 @@ function stopVodReplayLoop() {
   vodFetchDone = false;
   vodLastSeekSec = -1;
   vodLastClockSampleMs = 0;
-  vodClockLastApiSec = -1;
-  vodClockLastApiAt = 0;
 }
 
 function appendVodChatMessage(comment) {
@@ -2357,14 +2349,10 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
   let lastProgressOffset = offset - 1;
   try {
     while (pageCount < MAX_PAGES && generation === vodFetchGeneration && !controller.signal.aborted) {
-      vodDebugFetchLoopAt = Date.now();
-      vodDebugFetchWaitReason = "";
       let currentSec = offset;
       try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? offset) || offset; } catch {}
-      vodDebugFetchCurrentSec = currentSec;
       // 現在位置から十分先まで読み込めたら待機し、再生に合わせて次ページを先読みする。
       if (vodLoadedThroughSec >= 0 && vodLoadedThroughSec > currentSec + VOD_PREFETCH_AHEAD_SEC) {
-        vodDebugFetchWaitReason = "prefetch-wait";
         await new Promise(resolve => setTimeout(resolve, 650));
         if (generation !== vodFetchGeneration || controller.signal.aborted) break;
         try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? currentSec) || currentSec; } catch {}
@@ -2443,42 +2431,6 @@ function findVodCommentIndexAtOrAfter(seconds) {
   return low;
 }
 
-// Twitch SDK の getCurrentTime() が停止しても、実際に再生中なら経過時間で補完する。
-// 一時停止中は補完せず、SDK の時刻をそのまま使う。
-function getVodReplayClockSec(now = performance.now()) {
-  if (!twitchPlayer || !playerReady) return null;
-  let apiSec;
-  try { apiSec = Number(twitchPlayer.getCurrentTime?.()); } catch { return null; }
-  if (!Number.isFinite(apiSec) || apiSec < 0) return null;
-
-  let paused = true;
-  try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
-  let rate = 1;
-  try {
-    const value = Number(twitchPlayer.getPlaybackRate?.());
-    if (Number.isFinite(value) && value > 0) rate = value;
-  } catch {}
-
-  // 初回・シーク・SDK 時刻の再開を新しい基準点として採用する。
-  const apiMoved = vodClockLastApiSec < 0
-    || Math.abs(apiSec - vodClockLastApiSec) > 0.15
-    || apiSec < vodClockLastApiSec - 0.75;
-  if (apiMoved || paused) {
-    vodClockLastApiSec = apiSec;
-    vodClockLastApiAt = now;
-  }
-
-  if (paused || !vodClockLastApiAt) return apiSec;
-
-  const apiAgeMs = now - vodClockLastApiAt;
-  // SDK 時刻が約1.2秒以上進まない場合だけ、再生中の経過時間で補完。
-  if (apiAgeMs >= 1200) {
-    const estimatedSec = vodClockLastApiSec + (apiAgeMs / 1000) * rate;
-    return Math.max(apiSec, estimatedSec);
-  }
-  return apiSec;
-}
-
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
   const generation = vodFetchGeneration;
@@ -2496,13 +2448,12 @@ function startVodReplayLoop(videoId) {
 
   vodFetchTask = fetchVodCommentsBestEffort(videoId, 0, generation);
   vodReplayTimerId = setInterval(() => {
-    vodDebugReplayTickAt = Date.now();
     if (playbackMode !== "vod" || !currentVideoId || currentVideoId !== videoId || !twitchPlayer || !playerReady || !vodCommentsReady) return;
-    const now = performance.now();
-    const clockSec = getVodReplayClockSec(now);
-    if (clockSec === null || !Number.isFinite(clockSec) || clockSec < 0) return;
-    const curSec = clockSec;
+    let curSec = 0;
+    try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
+    if (!Number.isFinite(curSec) || curSec < 0) return;
 
+    const now = performance.now();
     const elapsed = vodLastClockSampleMs ? Math.max(0, (now - vodLastClockSampleMs) / 1000) : 0;
     let rate = 1;
     try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
@@ -2564,19 +2515,6 @@ function startVodReplayLoop(videoId) {
 window.__TCP_DEBUG__ = {
   getVersion: () => APP_VERSION,
   getVodState: () => ({
-    isLandscape,
-    playerReady,
-    playerCurrentSec: (() => { try { return Number(twitchPlayer?.getCurrentTime?.()); } catch { return null; } })(),
-    replayTickAt: vodDebugReplayTickAt,
-    replayTickAgeMs: vodDebugReplayTickAt ? Date.now() - vodDebugReplayTickAt : null,
-    fetchLoopAt: vodDebugFetchLoopAt,
-    fetchLoopAgeMs: vodDebugFetchLoopAt ? Date.now() - vodDebugFetchLoopAt : null,
-    fetchCurrentSec: vodDebugFetchCurrentSec,
-    fetchWaitReason: vodDebugFetchWaitReason,
-    fetchInFlight: vodFetchInFlight,
-    hasFetchController: Boolean(vodFetchController),
-    fetchGeneration: vodFetchGeneration,
-    unavailableReason: vodChatUnavailableReason,
     playbackMode,
     currentVideoId,
     count: vodComments.length,
