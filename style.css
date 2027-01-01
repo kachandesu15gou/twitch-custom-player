@@ -1591,28 +1591,8 @@ button {
   font-size: 0.86rem;
 }
 
-/* ===== v9.7.23 mobile VOD start + Twitch-like chat follow ===== */
-.vod-mobile-play-btn {
-  position: absolute;
-  z-index: 55;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  min-width: 148px;
-  padding: 12px 20px;
-  border: 1px solid rgba(255,255,255,.28);
-  border-radius: 999px;
-  background: rgba(35, 35, 40, .88);
-  color: #fff;
-  font-size: .95rem;
-  font-weight: 800;
-  box-shadow: 0 5px 24px rgba(0,0,0,.38);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  touch-action: manipulation;
-}
-.vod-mobile-play-btn[hidden] { display: none !important; }
 
+/* ===== v9.7.24: Twitch-like VOD chat follow ===== */
 .vod-chat-panel { position: relative; }
 .vod-chat-latest-btn {
   position: absolute;
@@ -1633,10 +1613,26 @@ button {
   backdrop-filter: blur(12px);
 }
 .vod-chat-latest-btn[hidden] { display: none !important; }
-.vod-chat-messages { overscroll-behavior: contain; touch-action: pan-y; }
-/* Let the embedded Twitch player receive native touch drags (seek bar). */
-#view-player.is-vod .player-container,
-#view-player.is-vod .player-box,
-#view-player.is-vod .player-box iframe {
-  touch-action: auto !important;
+
+/* Twitch official embedded player minimum viewport: 400x300. */
+@media (max-width: 600px) and (orientation: portrait) {
+  #view-player.is-vod .player-wrap {
+    aspect-ratio: auto;
+    height: 300px;
+    min-height: 300px;
+  }
+  #view-player.is-vod .player-container {
+    width: max(100%, 400px);
+    height: 300px;
+    min-height: 300px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  #view-player.is-vod #twitch-player,
+  #view-player.is-vod #twitch-player iframe {
+    width: 100% !important;
+    min-width: 400px !important;
+    height: 300px !important;
+    min-height: 300px !important;
+  }
 }

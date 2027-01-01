@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.23";
+const APP_VERSION = "v9.7.24";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -69,7 +69,6 @@ const statusMsg = document.getElementById("status-msg");
 const playerWrap = document.querySelector(".player-wrap");
 const playerContainer = document.getElementById("player-container");
 const playerBox = document.getElementById("twitch-player");
-const vodMobilePlayBtn = document.getElementById("vod-mobile-play-btn");
 const playerPlaceholder = document.getElementById("player-placeholder");
 const danmakuLayer = document.getElementById("danmaku-layer");
 const statsOverlay = document.getElementById("stats-overlay");
@@ -669,7 +668,6 @@ function openPlayerScreen(channelRaw, meta = {}) {
   else if (viewChannel && !viewChannel.hidden) lastPageBeforePlayer = "channel";
   const ch = normalizeChannel(channelRaw); if (!ch) return;
   playbackMode = "live";
-  setVodMobilePlayPrompt(false);
   if (viewPlayer) viewPlayer.classList.remove("is-vod");
   currentVideoId = "";
   currentVideoTitle = "";
@@ -1023,49 +1021,22 @@ function createTwitchPlayerInstance(channel) {
   });
 }
 
-function isTouchPlaybackEnvironment() {
-  try {
-    return (navigator.maxTouchPoints || 0) > 0 || window.matchMedia?.("(pointer: coarse)").matches || window.matchMedia?.("(max-width: 767px)").matches;
-  } catch { return (navigator.maxTouchPoints || 0) > 0; }
-}
-
-function setVodMobilePlayPrompt(visible, label = "タップして再生") {
-  if (!vodMobilePlayBtn) return;
-  vodMobilePlayBtn.textContent = label;
-  vodMobilePlayBtn.hidden = !visible;
-  vodMobilePlayPending = visible;
-}
-
 function createTwitchVideoPlayerInstance(videoId) {
   destroyTwitchPlayerInstance();
   const mySeq = channelLoadSeq;
-  const touchPlayback = isTouchPlaybackEnvironment();
-  setVodMobilePlayPrompt(false);
-  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: !touchPlayback, muted: false });
+  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer = instance;
   instance.addEventListener(window.Twitch.Player.READY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod" || currentVideoId !== String(videoId)) return;
     playerReady = true;
-    // モバイルではSDK READY後の自動再生がユーザー操作扱いにならず拒否される。
-    // 明示的なタップから play() を呼び、iOS/PWAでも再生開始できるようにする。
-    if (touchPlayback) setVodMobilePlayPrompt(true);
-    else { try { instance.play(); } catch {} }
-    const iframe = playerBox?.querySelector("iframe");
-    if (iframe) {
-      iframe.setAttribute("allow", "autoplay; fullscreen; picture-in-picture; encrypted-media");
-      iframe.setAttribute("allowfullscreen", "");
-      iframe.setAttribute("playsinline", "");
-      iframe.style.pointerEvents = "auto";
-      iframe.style.touchAction = "auto";
-    }
+    try { instance.play(); } catch {}
     refreshQualitySummary(); updateStatsOverlay(); syncAddonVisibility(); recalcDanmakuMetrics();
-    setStatus(touchPlayback ? "再生準備OK・再生ボタンを押してください" : "アーカイブ再生準備OK");
+    setStatus(`アーカイブ再生準備OK`);
   });
   instance.addEventListener(window.Twitch.Player.PLAY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
     playerReady = true;
     vodPlaybackPaused = false;
-    setVodMobilePlayPrompt(false);
     // 再開時は補助時計を現在のSDK時刻から再同期する。
     try {
       const sec = Number(instance.getCurrentTime?.());
@@ -1090,20 +1061,8 @@ function createTwitchVideoPlayerInstance(videoId) {
   // READY時点の状態も取得。イベントが届く前の一時停止を取りこぼさない。
   instance.addEventListener(window.Twitch.Player.READY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod") return;
-    try { vodPlaybackPaused = !!instance.getPaused?.(); } catch { vodPlaybackPaused = null; }
+    try { vodPlaybackPaused = !!instance.isPaused?.(); } catch { vodPlaybackPaused = null; }
   });
-  if (vodMobilePlayBtn && !vodMobilePlayBtn.dataset.bound) {
-    vodMobilePlayBtn.dataset.bound = "1";
-    vodMobilePlayBtn.addEventListener("click", () => {
-      const active = twitchPlayer;
-      if (!active || playbackMode !== "vod" || !playerReady) return;
-      // ここはユーザーの実タップ内で同期的に実行する。
-      try {
-        const result = active.play();
-        if (result && typeof result.catch === "function") result.catch(() => setVodMobilePlayPrompt(true, "もう一度タップして再生"));
-      } catch { setVodMobilePlayPrompt(true, "もう一度タップして再生"); }
-    });
-  }
 }
 
 async function loadVideo(rawVideoId, channelLogin = "", title = "") {
@@ -1111,7 +1070,6 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "") {
   if (!vid) { setStatus("有効なアーカイブIDではありません。"); return; }
   const seq = ++channelLoadSeq;
   playbackMode = "vod";
-  setVodMobilePlayPrompt(false);
   if (viewPlayer) viewPlayer.classList.add("is-vod");
   currentVideoId = vid;
   currentVideoTitle = title || `VOD ${vid}`;
@@ -1161,7 +1119,6 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const seq = ++channelLoadSeq;
   const wasVod = playbackMode === "vod";
   playbackMode = "live";
-  setVodMobilePlayPrompt(false);
   if (viewPlayer) viewPlayer.classList.remove("is-vod");
   currentVideoId = "";
   currentVideoTitle = "";
@@ -1536,7 +1493,7 @@ function enterLandscape() {
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
-    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
+    try { if (twitchPlayer.isPaused?.()) twitchPlayer.play?.(); } catch {}
   } else if (playbackMode === "live" && ch) {
     if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false });
   }
@@ -1548,7 +1505,7 @@ function exitLandscape() {
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
   recalcDanmakuMetrics(); syncAddonVisibility(); showOverlayControls(false);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
-    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
+    try { if (twitchPlayer.isPaused?.()) twitchPlayer.play?.(); } catch {}
   }
 }
 
@@ -2095,7 +2052,6 @@ let vodClockLastApiAt = 0;
 let vodPlaybackPaused = null;
 let vodChatFollowLatest = true;
 let vodChatScrollListenerAttached = false;
-let vodMobilePlayPending = false;
 // シーク検知用にSDKから返る生の再生時刻も別途追跡する。
 let vodLastRawApiSec = -1;
 let vodLastRawApiAt = 0;
@@ -2572,7 +2528,7 @@ function getVodReplayClockSec(now = performance.now()) {
   if (typeof vodPlaybackPaused === "boolean") {
     paused = vodPlaybackPaused;
   } else {
-    try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
+    try { paused = !!twitchPlayer.isPaused?.(); } catch { return apiSec; }
   }
   let rate = 1;
   try {
@@ -2693,7 +2649,7 @@ function startVodReplayLoop(videoId) {
     if (!Number.isFinite(rate) || rate <= 0) rate = 1;
     let isPaused = typeof vodPlaybackPaused === "boolean" ? vodPlaybackPaused : false;
     if (typeof vodPlaybackPaused !== "boolean") {
-      try { isPaused = !!twitchPlayer.getPaused?.(); } catch {}
+      try { isPaused = !!twitchPlayer.isPaused?.(); } catch {}
     }
     // 一時停止中は予測時刻も進めない。停止をシークと誤認してセッションを作り直すのも防ぐ。
     const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + (isPaused ? 0 : elapsed * rate);
