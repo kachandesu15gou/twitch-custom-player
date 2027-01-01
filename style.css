@@ -1623,12 +1623,14 @@ button {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  background: var(--panel);
 }
 
 .vod-chat-header-row .vod-chat-status {
   padding: 0;
-  border-bottom: none;
+  border-bottom: 0;
   min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1638,27 +1640,27 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
   font-size: 0.72rem;
+  font-weight: 600;
   color: var(--muted);
   cursor: pointer;
-  user-select: none;
-  flex-shrink: 0;
 }
 
-.vod-time-toggle input {
+.vod-time-toggle input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
+  position: relative;
   width: 28px;
   height: 16px;
   border-radius: 999px;
   background: #3a3a44;
-  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   cursor: pointer;
-  transition: background 0.15s ease;
-  margin: 0;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
-.vod-time-toggle input::after {
+.vod-time-toggle input[type="checkbox"]::after {
   content: "";
   position: absolute;
   top: 2px;
@@ -1667,45 +1669,70 @@ button {
   height: 12px;
   border-radius: 50%;
   background: #fff;
-  transition: transform 0.15s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s ease;
 }
 
-.vod-time-toggle input:checked {
+.vod-time-toggle input[type="checkbox"]:checked {
   background: #9147ff;
+  border-color: rgba(191, 148, 255, 0.55);
 }
 
-.vod-time-toggle input:checked::after {
+.vod-time-toggle input[type="checkbox"]:checked::after {
   transform: translateX(12px);
 }
 
-/* 文字サイズ少し大きく＆本家のようにインラインで2行目をアカウント名の下へ */
-.vod-chat-messages {
-  font-size: 0.94rem; /* 約15px */
+.vod-chat-panel .vod-chat-messages {
+  font-size: 0.94rem;
   gap: 6px;
 }
 
-.vod-chat-row {
+.vod-chat-panel .vod-chat-row {
   display: block;
   line-height: 1.45;
   word-break: break-word;
 }
 
-.vod-chat-time {
+.vod-chat-panel .vod-chat-time {
+  display: inline;
   font-size: 0.78rem;
   margin-right: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
-.vod-chat-user {
+.vod-chat-panel .vod-chat-user {
+  display: inline;
   font-weight: 700;
   margin-right: 5px;
 }
 
-.vod-chat-text {
+.vod-chat-panel .vod-chat-text {
   display: inline;
   overflow-wrap: anywhere;
 }
 
-/* 時間OFF時は完全に非表示にして左へ詰める */
+.vod-chat-panel .vod-chat-emote {
+  display: inline;
+  height: 1.45em;
+  width: auto;
+  max-width: 4em;
+  object-fit: contain;
+  vertical-align: middle;
+  margin: 0 2px;
+}
+
+.vod-chat-panel .vod-chat-row.is-system {
+  display: block;
+  padding: 4px 8px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.vod-chat-panel .vod-chat-row.is-system .vod-chat-user {
+  color: var(--accent-light) !important;
+}
+
 .vod-chat-panel.hide-time .vod-chat-time {
   display: none;
 }

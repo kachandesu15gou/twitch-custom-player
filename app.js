@@ -2036,55 +2036,93 @@ const followingAllWrap = document.getElementById("following-all-wrap");
 const followingAllList = document.getElementById("following-all-list");
 const vodChatPanel = document.getElementById("vod-chat-panel");
 const vodChatStatus = document.getElementById("vod-chat-status");
-const vodChatPanel = document.getElementById("vod-chat-panel");
 const vodChatTimeToggle = document.getElementById("vod-chat-time-toggle");
-const VOD_SHOW_TIME_KEY = "tcp_vod_show_time";
 
-function applyVodTimeVisibility(show) {
-  if (vodChatPanel) vodChatPanel.classList.toggle("hide-time", !show);
-  if (vodChatTimeToggle) vodChatTimeToggle.checked = show;
-}
-
-try {
-  const savedShowTime = localStorage.getItem(VOD_SHOW_TIME_KEY);
-  applyVodTimeVisibility(savedShowTime === null ? true : savedShowTime === "1");
-} catch {
-  applyVodTimeVisibility(true);
-}
-
-if (vodChatTimeToggle) {
-  vodChatTimeToggle.addEventListener("change", () => {
-    const show = vodChatTimeToggle.checked;
-    applyVodTimeVisibility(show);
-    try { localStorage.setItem(VOD_SHOW_TIME_KEY, show ? "1" : "0"); } catch {}
-  });
-}
-
+const VOD_SHOW_TIME_STORAGE_KEY = "tcp_vod_show_time";
 const TWITCH_DEFAULT_COLORS = [
   "#FF0000", "#0000FF", "#008000", "#B22222", "#FF7F50",
   "#9ACD32", "#FF4500", "#2E8B57", "#DAA520", "#D2691E",
   "#5F9EA0", "#1E90FF", "#FF69B4", "#8A2BE2", "#00FF7F"
 ];
 
+function loadVodShowTime() {
+  const saved = safeStorageGet(VOD_SHOW_TIME_STORAGE_KEY);
+  if (saved === "0") return false;
+  if (saved === "1") return true;
+  return true;
+}
+
+function applyVodTimeVisibility(showTime) {
+  const enabled = Boolean(showTime);
+  if (vodChatPanel) vodChatPanel.classList.toggle("hide-time", !enabled);
+  if (vodChatTimeToggle) vodChatTimeToggle.checked = enabled;
+}
+
+function parseColorToRgb(rawColor) {
+  const s = String(rawColor || "").trim();
+  if (!s) return null;
+
+  const hexMatch = s.match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    let hex = hexMatch[1];
+    if (hex.length === 3) {
+      hex = hex.split("").map((ch) => ch + ch).join("");
+    }
+    const num = Number.parseInt(hex, 16);
+    return {
+      r: (num >> 16) & 255,
+      g: (num >> 8) & 255,
+      b: num & 255
+    };
+  }
+
+  const rgbMatch = s.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*[,/]\s*[\d.]+)?\s*\)$/i);
+  if (rgbMatch) {
+    const r = Math.min(255, Number(rgbMatch[1]));
+    const g = Math.min(255, Number(rgbMatch[2]));
+    const b = Math.min(255, Number(rgbMatch[3]));
+    if ([r, g, b].every(Number.isFinite)) return { r, g, b };
+  }
+
+  return null;
+}
+
+function rgbToHex(r, g, b) {
+  const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0").toUpperCase();
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
 function ensureReadableColor(hex) {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  if (lum >= 0.35) return hex;
-  const boost = (v) => Math.min(255, Math.round(v + (255 - v) * 0.45));
-  return `#${[boost(r), boost(g), boost(b)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+  const rgb = parseColorToRgb(hex);
+  if (!rgb) return "#BF94FF";
+  const lum = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
+  if (lum >= 0.35) return rgbToHex(rgb.r, rgb.g, rgb.b);
+  const lift = (v) => Math.min(255, Math.round(v + (255 - v) * 0.45));
+  return rgbToHex(lift(rgb.r), lift(rgb.g), lift(rgb.b));
 }
 
 function getTwitchUserColor(username, apiColor) {
-  let color = apiColor && /^#[0-9a-f]{6}$/i.test(apiColor) ? apiColor : "";
-  if (!color) {
-    const s = String(username || "");
-    let hash = 0;
-    for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash) + s.charCodeAt(i);
-    color = TWITCH_DEFAULT_COLORS[Math.abs(hash) % TWITCH_DEFAULT_COLORS.length];
+  const parsedApi = parseColorToRgb(apiColor);
+  if (parsedApi) {
+    return ensureReadableColor(rgbToHex(parsedApi.r, parsedApi.g, parsedApi.b));
   }
-  return ensureReadableColor(color);
+  const name = String(username || "viewer").toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = ((hash << 5) - hash) + name.charCodeAt(i);
+    hash |= 0;
+  }
+  const fallbackHex = TWITCH_DEFAULT_COLORS[Math.abs(hash) % TWITCH_DEFAULT_COLORS.length];
+  return ensureReadableColor(fallbackHex);
+}
+
+applyVodTimeVisibility(loadVodShowTime());
+if (vodChatTimeToggle) {
+  vodChatTimeToggle.addEventListener("change", () => {
+    const showTime = Boolean(vodChatTimeToggle.checked);
+    safeStorageSet(VOD_SHOW_TIME_STORAGE_KEY, showTime ? "1" : "0");
+    applyVodTimeVisibility(showTime);
+  });
 }
 const vodChatMessages = document.getElementById("vod-chat-messages");
 const vodChatLatestBtn = document.getElementById("vod-chat-latest-btn");
@@ -2677,7 +2715,7 @@ function startVodReplayLoop(videoId) {
   vodCommentIndex = 0;
   vodLastRawApiSec = -1;
   vodLastRawApiAt = 0;
-  if (vodChatPanel) vodChatPanel.hidden = false;
+  if (vodChatPanel) { vodChatPanel.hidden = false; applyVodTimeVisibility(loadVodShowTime()); }
   if (vodChatMessages) vodChatMessages.innerHTML = "";
   vodChatFollowLatest = true;
   bindVodChatFollowControls();
