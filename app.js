@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.21";
+const APP_VERSION = "v9.7.22";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -692,6 +692,9 @@ function openVideoInPlayer(video, meta = {}) {
   if (!vid) return;
   const ch = normalizeChannel(meta.channelLogin || video?.user_login || video?.user_name || activeChannelLogin || currentChannel);
   playbackMode = "vod";
+  vodPlaybackPaused = null;
+  vodClockLastApiSec = -1;
+  vodClockLastApiAt = 0;
   if (viewPlayer) viewPlayer.classList.add("is-vod");
   currentVideoId = vid;
   currentVideoTitle = video?.title || `VOD ${vid}`;
@@ -1033,6 +1036,32 @@ function createTwitchVideoPlayerInstance(videoId) {
   instance.addEventListener(window.Twitch.Player.PLAY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
     playerReady = true;
+    vodPlaybackPaused = false;
+    // 再開時は補助時計を現在のSDK時刻から再同期する。
+    try {
+      const sec = Number(instance.getCurrentTime?.());
+      if (Number.isFinite(sec) && sec >= 0) {
+        vodClockLastApiSec = sec;
+        vodClockLastApiAt = performance.now();
+      }
+    } catch {}
+  });
+  if (window.Twitch.Player.PAUSE) {
+    instance.addEventListener(window.Twitch.Player.PAUSE, () => {
+      if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
+      vodPlaybackPaused = true;
+      // 停止時点を時計の基準に固定し、停止中の経過時間を加算させない。
+      try {
+        const sec = Number(instance.getCurrentTime?.());
+        if (Number.isFinite(sec) && sec >= 0) vodClockLastApiSec = sec;
+        vodClockLastApiAt = performance.now();
+      } catch {}
+    });
+  }
+  // READY時点の状態も取得。イベントが届く前の一時停止を取りこぼさない。
+  instance.addEventListener(window.Twitch.Player.READY, () => {
+    if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod") return;
+    try { vodPlaybackPaused = !!instance.getPaused?.(); } catch { vodPlaybackPaused = null; }
   });
 }
 
@@ -2018,6 +2047,8 @@ let vodLastClockSampleMs = 0;
 // Twitch Player SDK の再生時刻が横画面移行後に固まる場合の補助時計。
 let vodClockLastApiSec = -1;
 let vodClockLastApiAt = 0;
+// PLAY/PAUSEイベントを優先して、SDKのgetPaused()が不安定な場合も停止状態を保持する。
+let vodPlaybackPaused = null;
 // シーク検知用にSDKから返る生の再生時刻も別途追跡する。
 let vodLastRawApiSec = -1;
 let vodLastRawApiAt = 0;
@@ -2483,8 +2514,12 @@ function getVodReplayClockSec(now = performance.now()) {
   try { apiSec = Number(twitchPlayer.getCurrentTime?.()); } catch { return null; }
   if (!Number.isFinite(apiSec) || apiSec < 0) return null;
 
-  let paused = true;
-  try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
+  let paused;
+  if (typeof vodPlaybackPaused === "boolean") {
+    paused = vodPlaybackPaused;
+  } else {
+    try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
+  }
   let rate = 1;
   try {
     const value = Number(twitchPlayer.getPlaybackRate?.());
@@ -2580,13 +2615,18 @@ function startVodReplayLoop(videoId) {
     let rate = 1;
     try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
     if (!Number.isFinite(rate) || rate <= 0) rate = 1;
-    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + elapsed * rate;
+    let isPaused = typeof vodPlaybackPaused === "boolean" ? vodPlaybackPaused : false;
+    if (typeof vodPlaybackPaused !== "boolean") {
+      try { isPaused = !!twitchPlayer.getPaused?.(); } catch {}
+    }
+    // 一時停止中は予測時刻も進めない。停止をシークと誤認してセッションを作り直すのも防ぐ。
+    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + (isPaused ? 0 : elapsed * rate);
 
     // 補助時計で補正した時刻だけでなく、SDKの生時刻も比較する。
     let rawApiSec = NaN;
     try { rawApiSec = Number(twitchPlayer.getCurrentTime?.()); } catch {}
     const rawElapsed = vodLastRawApiAt ? Math.max(0, (now - vodLastRawApiAt) / 1000) : 0;
-    const rawExpected = vodLastRawApiSec < 0 ? rawApiSec : vodLastRawApiSec + rawElapsed * rate;
+    const rawExpected = vodLastRawApiSec < 0 ? rawApiSec : vodLastRawApiSec + (isPaused ? 0 : rawElapsed * rate);
     const rawMoved = Number.isFinite(rawApiSec) && vodLastRawApiSec >= 0 && Math.abs(rawApiSec - vodLastRawApiSec) > 0.35;
     const rawSeek = rawMoved && (rawApiSec < vodLastRawApiSec - 0.75 || Math.abs(rawApiSec - rawExpected) > 2.25);
 
@@ -2653,6 +2693,7 @@ window.__TCP_DEBUG__ = {
     fetchGeneration: vodFetchGeneration,
     unavailableReason: vodChatUnavailableReason,
     playbackMode,
+    vodPlaybackPaused,
     currentVideoId,
     count: vodComments.length,
     index: vodCommentIndex,
