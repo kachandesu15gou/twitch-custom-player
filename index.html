@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Twitch Custom Player</title>
-  <link rel="stylesheet" href="style.css?v=9.7.15" />
+  <link rel="stylesheet" href="style.css?v=9.7.7" />
 </head>
 <body>
   <div id="app" class="app">
@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.7.15</span>
+          <span id="app-version-badge" class="version-badge">v9.7.7</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -228,12 +228,10 @@
         <div id="channel-panel-videos" class="channel-panel" hidden>
           <div id="channel-videos-list" class="media-grid"></div>
           <p id="channel-videos-empty" class="empty-note" hidden>公開中のアーカイブはありません。</p>
-          <button id="channel-videos-more-btn" type="button" class="ghost-btn media-more-btn" hidden>もっと見る</button>
         </div>
         <div id="channel-panel-clips" class="channel-panel" hidden>
           <div id="channel-clips-list" class="media-grid"></div>
           <p id="channel-clips-empty" class="empty-note" hidden>クリップはありません。</p>
-          <button id="channel-clips-more-btn" type="button" class="ghost-btn media-more-btn" hidden>もっと見る</button>
         </div>
       </div>
     </section>
@@ -572,6 +570,6 @@
   </div>
 
   <script src="https://player.twitch.tv/js/embed/v1.js" onerror="window.__TWITCH_SDK_FAILED__ = true;"></script>
-  <script src="app.js?v=9.7.15"></script>
+  <script src="app.js?v=9.7.7"></script>
 </body>
 </html>
