@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.16";
+const APP_VERSION = "v9.7.17";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2015,6 +2015,9 @@ let vodCommentIndex = 0;
 let vodReplayTimerId = null;
 let vodLastSeekSec = -1;
 let vodLastClockSampleMs = 0;
+// Twitch Player SDK の再生時刻が横画面移行後に固まる場合の補助時計。
+let vodClockLastApiSec = -1;
+let vodClockLastApiAt = 0;
 let vodChatUnavailableReason = "";
 let vodRenderedCommentKeys = new Set();
 let vodCommentKeySet = new Set();
@@ -2175,6 +2178,8 @@ function stopVodReplayLoop() {
   vodFetchDone = false;
   vodLastSeekSec = -1;
   vodLastClockSampleMs = 0;
+  vodClockLastApiSec = -1;
+  vodClockLastApiAt = 0;
 }
 
 function appendVodChatMessage(comment) {
@@ -2438,6 +2443,42 @@ function findVodCommentIndexAtOrAfter(seconds) {
   return low;
 }
 
+// Twitch SDK の getCurrentTime() が停止しても、実際に再生中なら経過時間で補完する。
+// 一時停止中は補完せず、SDK の時刻をそのまま使う。
+function getVodReplayClockSec(now = performance.now()) {
+  if (!twitchPlayer || !playerReady) return null;
+  let apiSec;
+  try { apiSec = Number(twitchPlayer.getCurrentTime?.()); } catch { return null; }
+  if (!Number.isFinite(apiSec) || apiSec < 0) return null;
+
+  let paused = true;
+  try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
+  let rate = 1;
+  try {
+    const value = Number(twitchPlayer.getPlaybackRate?.());
+    if (Number.isFinite(value) && value > 0) rate = value;
+  } catch {}
+
+  // 初回・シーク・SDK 時刻の再開を新しい基準点として採用する。
+  const apiMoved = vodClockLastApiSec < 0
+    || Math.abs(apiSec - vodClockLastApiSec) > 0.15
+    || apiSec < vodClockLastApiSec - 0.75;
+  if (apiMoved || paused) {
+    vodClockLastApiSec = apiSec;
+    vodClockLastApiAt = now;
+  }
+
+  if (paused || !vodClockLastApiAt) return apiSec;
+
+  const apiAgeMs = now - vodClockLastApiAt;
+  // SDK 時刻が約1.2秒以上進まない場合だけ、再生中の経過時間で補完。
+  if (apiAgeMs >= 1200) {
+    const estimatedSec = vodClockLastApiSec + (apiAgeMs / 1000) * rate;
+    return Math.max(apiSec, estimatedSec);
+  }
+  return apiSec;
+}
+
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
   const generation = vodFetchGeneration;
@@ -2457,11 +2498,11 @@ function startVodReplayLoop(videoId) {
   vodReplayTimerId = setInterval(() => {
     vodDebugReplayTickAt = Date.now();
     if (playbackMode !== "vod" || !currentVideoId || currentVideoId !== videoId || !twitchPlayer || !playerReady || !vodCommentsReady) return;
-    let curSec = 0;
-    try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
-    if (!Number.isFinite(curSec) || curSec < 0) return;
-
     const now = performance.now();
+    const clockSec = getVodReplayClockSec(now);
+    if (clockSec === null || !Number.isFinite(clockSec) || clockSec < 0) return;
+    const curSec = clockSec;
+
     const elapsed = vodLastClockSampleMs ? Math.max(0, (now - vodLastClockSampleMs) / 1000) : 0;
     let rate = 1;
     try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
