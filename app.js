@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.24";
+const APP_VERSION = "v9.7.19";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -692,9 +692,6 @@ function openVideoInPlayer(video, meta = {}) {
   if (!vid) return;
   const ch = normalizeChannel(meta.channelLogin || video?.user_login || video?.user_name || activeChannelLogin || currentChannel);
   playbackMode = "vod";
-  vodPlaybackPaused = null;
-  vodClockLastApiSec = -1;
-  vodClockLastApiAt = 0;
   if (viewPlayer) viewPlayer.classList.add("is-vod");
   currentVideoId = vid;
   currentVideoTitle = video?.title || `VOD ${vid}`;
@@ -1036,32 +1033,6 @@ function createTwitchVideoPlayerInstance(videoId) {
   instance.addEventListener(window.Twitch.Player.PLAY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
     playerReady = true;
-    vodPlaybackPaused = false;
-    // 再開時は補助時計を現在のSDK時刻から再同期する。
-    try {
-      const sec = Number(instance.getCurrentTime?.());
-      if (Number.isFinite(sec) && sec >= 0) {
-        vodClockLastApiSec = sec;
-        vodClockLastApiAt = performance.now();
-      }
-    } catch {}
-  });
-  if (window.Twitch.Player.PAUSE) {
-    instance.addEventListener(window.Twitch.Player.PAUSE, () => {
-      if (twitchPlayer !== instance || mySeq !== channelLoadSeq) return;
-      vodPlaybackPaused = true;
-      // 停止時点を時計の基準に固定し、停止中の経過時間を加算させない。
-      try {
-        const sec = Number(instance.getCurrentTime?.());
-        if (Number.isFinite(sec) && sec >= 0) vodClockLastApiSec = sec;
-        vodClockLastApiAt = performance.now();
-      } catch {}
-    });
-  }
-  // READY時点の状態も取得。イベントが届く前の一時停止を取りこぼさない。
-  instance.addEventListener(window.Twitch.Player.READY, () => {
-    if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod") return;
-    try { vodPlaybackPaused = !!instance.isPaused?.(); } catch { vodPlaybackPaused = null; }
   });
 }
 
@@ -1493,7 +1464,7 @@ function enterLandscape() {
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
-    try { if (twitchPlayer.isPaused?.()) twitchPlayer.play?.(); } catch {}
+    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
   } else if (playbackMode === "live" && ch) {
     if (ch !== currentChannel) loadChannel(ch); else if (settings.enabled && !ircConnected) connectIRC(ch, { showStatus: false });
   }
@@ -1505,7 +1476,7 @@ function exitLandscape() {
   playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
   recalcDanmakuMetrics(); syncAddonVisibility(); showOverlayControls(false);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
-    try { if (twitchPlayer.isPaused?.()) twitchPlayer.play?.(); } catch {}
+    try { if (twitchPlayer.getPaused?.()) twitchPlayer.play?.(); } catch {}
   }
 }
 
@@ -2037,7 +2008,6 @@ const followingAllList = document.getElementById("following-all-list");
 const vodChatPanel = document.getElementById("vod-chat-panel");
 const vodChatStatus = document.getElementById("vod-chat-status");
 const vodChatMessages = document.getElementById("vod-chat-messages");
-const vodChatLatestBtn = document.getElementById("vod-chat-latest-btn");
 
 let vodComments = [];
 let vodCommentsReady = false;
@@ -2048,10 +2018,6 @@ let vodLastClockSampleMs = 0;
 // Twitch Player SDK の再生時刻が横画面移行後に固まる場合の補助時計。
 let vodClockLastApiSec = -1;
 let vodClockLastApiAt = 0;
-// PLAY/PAUSEイベントを優先して、SDKのgetPaused()が不安定な場合も停止状態を保持する。
-let vodPlaybackPaused = null;
-let vodChatFollowLatest = true;
-let vodChatScrollListenerAttached = false;
 // シーク検知用にSDKから返る生の再生時刻も別途追跡する。
 let vodLastRawApiSec = -1;
 let vodLastRawApiAt = 0;
@@ -2223,8 +2189,6 @@ function stopVodReplayLoop() {
 
 function appendVodChatMessage(comment) {
   if (!vodChatMessages) return;
-  const distanceBeforeAppend = vodChatMessages.scrollHeight - vodChatMessages.clientHeight - vodChatMessages.scrollTop;
-  const shouldFollowLatest = vodChatFollowLatest && distanceBeforeAppend <= 36;
   const row = document.createElement("div");
   row.className = "vod-chat-row";
   const sec = Math.max(0, Math.floor(Number(comment.offsetSec || 0)));
@@ -2293,14 +2257,9 @@ function appendVodChatMessage(comment) {
   row.appendChild(u);
   row.appendChild(txt);
   vodChatMessages.appendChild(row);
+  const nearBottom = (vodChatMessages.scrollHeight - vodChatMessages.clientHeight - vodChatMessages.scrollTop) <= 36;
   while (vodChatMessages.children.length > 150) vodChatMessages.firstElementChild.remove();
-  if (shouldFollowLatest) {
-    vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
-    vodChatFollowLatest = true;
-    if (vodChatLatestBtn) vodChatLatestBtn.hidden = true;
-  } else if (vodChatLatestBtn) {
-    vodChatLatestBtn.hidden = false;
-  }
+  if (nearBottom) vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
 }
 
 const VOD_CHAT_PROXY_URL = "https://twitch-vod-chat.cvb8rr696p.workers.dev";
@@ -2396,41 +2355,24 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
   vodFetchInFlight = true;
   const controller = new AbortController();
   vodFetchController = controller;
-  // 1回の通信バーストを区切る上限。VOD全体の取得上限にはしない。
-  const MAX_PAGES_PER_BATCH = 300;
+  const MAX_PAGES = 300;
   const seenPageKeys = new Set();
   let offset = Math.max(0, Math.floor(Number(startOffset) || 0));
   let pageCount = 0;
   let lastProgressOffset = offset - 1;
   try {
-    while (generation === vodFetchGeneration && !controller.signal.aborted) {
+    while (pageCount < MAX_PAGES && generation === vodFetchGeneration && !controller.signal.aborted) {
       vodDebugFetchLoopAt = Date.now();
       vodDebugFetchWaitReason = "";
-      // 再生ループと同じ補助時計を使う。SDKのgetCurrentTime()が固まっても、
-      // 実際の再生経過に合わせて先読み待機を解除できる。
       let currentSec = offset;
-      try {
-        const replayClockSec = getVodReplayClockSec(performance.now());
-        if (Number.isFinite(replayClockSec) && replayClockSec >= 0) currentSec = replayClockSec;
-        else {
-          const apiSec = Number(twitchPlayer?.getCurrentTime?.());
-          if (Number.isFinite(apiSec) && apiSec >= 0) currentSec = apiSec;
-        }
-      } catch {}
+      try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? offset) || offset; } catch {}
       vodDebugFetchCurrentSec = currentSec;
       // 現在位置から十分先まで読み込めたら待機し、再生に合わせて次ページを先読みする。
       if (vodLoadedThroughSec >= 0 && vodLoadedThroughSec > currentSec + VOD_PREFETCH_AHEAD_SEC) {
         vodDebugFetchWaitReason = "prefetch-wait";
         await new Promise(resolve => setTimeout(resolve, 650));
         if (generation !== vodFetchGeneration || controller.signal.aborted) break;
-        try {
-          const replayClockSec = getVodReplayClockSec(performance.now());
-          if (Number.isFinite(replayClockSec) && replayClockSec >= 0) currentSec = replayClockSec;
-          else {
-            const apiSec = Number(twitchPlayer?.getCurrentTime?.());
-            if (Number.isFinite(apiSec) && apiSec >= 0) currentSec = apiSec;
-          }
-        } catch {}
+        try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? currentSec) || currentSec; } catch {}
         if (currentSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
           offset = Math.max(offset, Math.floor(vodLoadedThroughSec) + 1);
         } else {
@@ -2472,9 +2414,6 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
       }
       seenPageKeys.add(pageKey);
       mergeVodCommentPage(page);
-      // 表示可能な本文がないページでも、取得位置自体は進んでいる。
-      // コメント件数だけを基準にすると、空ページ相当の区間で先読み位置が止まる。
-      vodLoadedThroughSec = Math.max(vodLoadedThroughSec, maxOffset);
       pageCount += 1;
       lastProgressOffset = maxOffset;
       offset = Math.floor(maxOffset) + 1;
@@ -2482,15 +2421,8 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
       vodCommentsReady = true;
       if (vodChatStatus) vodChatStatus.textContent = `アーカイブチャット先読み中…（${vodComments.length}件）`;
       if (comments.pageInfo?.hasNextPage === false) { vodFetchDone = true; break; }
-      // 300ページごとに短く譲るが、VOD全体の取得は打ち切らない。
-      // 長時間・高コメント数のアーカイブでも、数分後に永久停止しないようにする。
-      if (pageCount >= MAX_PAGES_PER_BATCH) {
-        pageCount = 0;
-        vodDebugFetchWaitReason = "batch-yield";
-        await new Promise(resolve => setTimeout(resolve, 650));
-        if (generation !== vodFetchGeneration || controller.signal.aborted) break;
-      }
     }
+    if (pageCount >= MAX_PAGES) vodChatUnavailableReason = "安全上の取得上限に達しました。取得済みチャットを表示します。";
     if (!vodComments.length && !vodChatUnavailableReason) vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
   } catch (error) {
     if (error?.name !== "AbortError" && generation === vodFetchGeneration) vodChatUnavailableReason = "プロキシ通信に失敗しました";
@@ -2524,12 +2456,8 @@ function getVodReplayClockSec(now = performance.now()) {
   try { apiSec = Number(twitchPlayer.getCurrentTime?.()); } catch { return null; }
   if (!Number.isFinite(apiSec) || apiSec < 0) return null;
 
-  let paused;
-  if (typeof vodPlaybackPaused === "boolean") {
-    paused = vodPlaybackPaused;
-  } else {
-    try { paused = !!twitchPlayer.isPaused?.(); } catch { return apiSec; }
-  }
+  let paused = true;
+  try { paused = !!twitchPlayer.getPaused?.(); } catch { return apiSec; }
   let rate = 1;
   try {
     const value = Number(twitchPlayer.getPlaybackRate?.());
@@ -2579,8 +2507,6 @@ function resetVodCommentSession(videoId, startSec, now, rawApiSec) {
   vodChatUnavailableReason = "";
 
   if (vodChatMessages) vodChatMessages.innerHTML = "";
-  vodChatFollowLatest = true;
-  if (vodChatLatestBtn) vodChatLatestBtn.hidden = true;
   clearAllDanmaku();
   if (vodChatStatus) vodChatStatus.textContent = `コメントを${Math.floor(startSec / 60)}分地点から再取得中…`;
 
@@ -2598,23 +2524,6 @@ function resetVodCommentSession(videoId, startSec, now, rawApiSec) {
   vodFetchTask = fetchVodCommentsBestEffort(videoId, startSec, generation);
 }
 
-function bindVodChatFollowControls() {
-  if (!vodChatMessages || vodChatScrollListenerAttached) return;
-  vodChatScrollListenerAttached = true;
-  vodChatMessages.addEventListener("scroll", () => {
-    const distance = vodChatMessages.scrollHeight - vodChatMessages.clientHeight - vodChatMessages.scrollTop;
-    vodChatFollowLatest = distance <= 36;
-    if (vodChatLatestBtn) vodChatLatestBtn.hidden = vodChatFollowLatest;
-  }, { passive: true });
-  if (vodChatLatestBtn) {
-    vodChatLatestBtn.addEventListener("click", () => {
-      vodChatFollowLatest = true;
-      vodChatMessages.scrollTop = vodChatMessages.scrollHeight;
-      vodChatLatestBtn.hidden = true;
-    });
-  }
-}
-
 function startVodReplayLoop(videoId) {
   stopVodReplayLoop();
   vodComments = [];
@@ -2629,9 +2538,6 @@ function startVodReplayLoop(videoId) {
   vodLastRawApiAt = 0;
   if (vodChatPanel) vodChatPanel.hidden = false;
   if (vodChatMessages) vodChatMessages.innerHTML = "";
-  vodChatFollowLatest = true;
-  bindVodChatFollowControls();
-  if (vodChatLatestBtn) vodChatLatestBtn.hidden = true;
   if (vodChatStatus) vodChatStatus.textContent = "アーカイブチャットを取得中…";
 
   vodReplayTimerId = setInterval(() => {
@@ -2647,18 +2553,13 @@ function startVodReplayLoop(videoId) {
     let rate = 1;
     try { rate = Number(twitchPlayer.getPlaybackRate?.() || 1); } catch {}
     if (!Number.isFinite(rate) || rate <= 0) rate = 1;
-    let isPaused = typeof vodPlaybackPaused === "boolean" ? vodPlaybackPaused : false;
-    if (typeof vodPlaybackPaused !== "boolean") {
-      try { isPaused = !!twitchPlayer.isPaused?.(); } catch {}
-    }
-    // 一時停止中は予測時刻も進めない。停止をシークと誤認してセッションを作り直すのも防ぐ。
-    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + (isPaused ? 0 : elapsed * rate);
+    const expected = vodLastSeekSec < 0 ? curSec : vodLastSeekSec + elapsed * rate;
 
     // 補助時計で補正した時刻だけでなく、SDKの生時刻も比較する。
     let rawApiSec = NaN;
     try { rawApiSec = Number(twitchPlayer.getCurrentTime?.()); } catch {}
     const rawElapsed = vodLastRawApiAt ? Math.max(0, (now - vodLastRawApiAt) / 1000) : 0;
-    const rawExpected = vodLastRawApiSec < 0 ? rawApiSec : vodLastRawApiSec + (isPaused ? 0 : rawElapsed * rate);
+    const rawExpected = vodLastRawApiSec < 0 ? rawApiSec : vodLastRawApiSec + rawElapsed * rate;
     const rawMoved = Number.isFinite(rawApiSec) && vodLastRawApiSec >= 0 && Math.abs(rawApiSec - vodLastRawApiSec) > 0.35;
     const rawSeek = rawMoved && (rawApiSec < vodLastRawApiSec - 0.75 || Math.abs(rawApiSec - rawExpected) > 2.25);
 
@@ -2725,7 +2626,6 @@ window.__TCP_DEBUG__ = {
     fetchGeneration: vodFetchGeneration,
     unavailableReason: vodChatUnavailableReason,
     playbackMode,
-    vodPlaybackPaused,
     currentVideoId,
     count: vodComments.length,
     index: vodCommentIndex,
