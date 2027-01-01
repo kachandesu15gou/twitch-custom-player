@@ -2026,6 +2026,11 @@ let vodFetchInFlight = false;
 let vodFetchDone = false;
 let vodLoadedThroughSec = -1;
 let vodFetchTask = null;
+// Debug-only heartbeats for diagnosing VOD playback/fetch stalls.
+let vodDebugReplayTickAt = 0;
+let vodDebugFetchLoopAt = 0;
+let vodDebugFetchCurrentSec = -1;
+let vodDebugFetchWaitReason = "";
 const VOD_PREFETCH_AHEAD_SEC = 120;
 const VOD_PREFETCH_RESUME_GAP_SEC = 45;
 const VOD_REPLAY_INTERVAL_MS = 120;
@@ -2347,10 +2352,14 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
   let lastProgressOffset = offset - 1;
   try {
     while (pageCount < MAX_PAGES && generation === vodFetchGeneration && !controller.signal.aborted) {
+      vodDebugFetchLoopAt = Date.now();
+      vodDebugFetchWaitReason = "";
       let currentSec = offset;
       try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? offset) || offset; } catch {}
+      vodDebugFetchCurrentSec = currentSec;
       // 現在位置から十分先まで読み込めたら待機し、再生に合わせて次ページを先読みする。
       if (vodLoadedThroughSec >= 0 && vodLoadedThroughSec > currentSec + VOD_PREFETCH_AHEAD_SEC) {
+        vodDebugFetchWaitReason = "prefetch-wait";
         await new Promise(resolve => setTimeout(resolve, 650));
         if (generation !== vodFetchGeneration || controller.signal.aborted) break;
         try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? currentSec) || currentSec; } catch {}
@@ -2446,6 +2455,7 @@ function startVodReplayLoop(videoId) {
 
   vodFetchTask = fetchVodCommentsBestEffort(videoId, 0, generation);
   vodReplayTimerId = setInterval(() => {
+    vodDebugReplayTickAt = Date.now();
     if (playbackMode !== "vod" || !currentVideoId || currentVideoId !== videoId || !twitchPlayer || !playerReady || !vodCommentsReady) return;
     let curSec = 0;
     try { curSec = Number(twitchPlayer.getCurrentTime?.() || 0); } catch { return; }
@@ -2513,6 +2523,19 @@ function startVodReplayLoop(videoId) {
 window.__TCP_DEBUG__ = {
   getVersion: () => APP_VERSION,
   getVodState: () => ({
+    isLandscape,
+    playerReady,
+    playerCurrentSec: (() => { try { return Number(twitchPlayer?.getCurrentTime?.()); } catch { return null; } })(),
+    replayTickAt: vodDebugReplayTickAt,
+    replayTickAgeMs: vodDebugReplayTickAt ? Date.now() - vodDebugReplayTickAt : null,
+    fetchLoopAt: vodDebugFetchLoopAt,
+    fetchLoopAgeMs: vodDebugFetchLoopAt ? Date.now() - vodDebugFetchLoopAt : null,
+    fetchCurrentSec: vodDebugFetchCurrentSec,
+    fetchWaitReason: vodDebugFetchWaitReason,
+    fetchInFlight: vodFetchInFlight,
+    hasFetchController: Boolean(vodFetchController),
+    fetchGeneration: vodFetchGeneration,
+    unavailableReason: vodChatUnavailableReason,
     playbackMode,
     currentVideoId,
     count: vodComments.length,
