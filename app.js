@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.19";
+const APP_VERSION = "v9.7.21";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -2355,24 +2355,41 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
   vodFetchInFlight = true;
   const controller = new AbortController();
   vodFetchController = controller;
-  const MAX_PAGES = 300;
+  // 1回の通信バーストを区切る上限。VOD全体の取得上限にはしない。
+  const MAX_PAGES_PER_BATCH = 300;
   const seenPageKeys = new Set();
   let offset = Math.max(0, Math.floor(Number(startOffset) || 0));
   let pageCount = 0;
   let lastProgressOffset = offset - 1;
   try {
-    while (pageCount < MAX_PAGES && generation === vodFetchGeneration && !controller.signal.aborted) {
+    while (generation === vodFetchGeneration && !controller.signal.aborted) {
       vodDebugFetchLoopAt = Date.now();
       vodDebugFetchWaitReason = "";
+      // 再生ループと同じ補助時計を使う。SDKのgetCurrentTime()が固まっても、
+      // 実際の再生経過に合わせて先読み待機を解除できる。
       let currentSec = offset;
-      try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? offset) || offset; } catch {}
+      try {
+        const replayClockSec = getVodReplayClockSec(performance.now());
+        if (Number.isFinite(replayClockSec) && replayClockSec >= 0) currentSec = replayClockSec;
+        else {
+          const apiSec = Number(twitchPlayer?.getCurrentTime?.());
+          if (Number.isFinite(apiSec) && apiSec >= 0) currentSec = apiSec;
+        }
+      } catch {}
       vodDebugFetchCurrentSec = currentSec;
       // 現在位置から十分先まで読み込めたら待機し、再生に合わせて次ページを先読みする。
       if (vodLoadedThroughSec >= 0 && vodLoadedThroughSec > currentSec + VOD_PREFETCH_AHEAD_SEC) {
         vodDebugFetchWaitReason = "prefetch-wait";
         await new Promise(resolve => setTimeout(resolve, 650));
         if (generation !== vodFetchGeneration || controller.signal.aborted) break;
-        try { currentSec = Number(twitchPlayer?.getCurrentTime?.() ?? currentSec) || currentSec; } catch {}
+        try {
+          const replayClockSec = getVodReplayClockSec(performance.now());
+          if (Number.isFinite(replayClockSec) && replayClockSec >= 0) currentSec = replayClockSec;
+          else {
+            const apiSec = Number(twitchPlayer?.getCurrentTime?.());
+            if (Number.isFinite(apiSec) && apiSec >= 0) currentSec = apiSec;
+          }
+        } catch {}
         if (currentSec > vodLoadedThroughSec - VOD_PREFETCH_RESUME_GAP_SEC) {
           offset = Math.max(offset, Math.floor(vodLoadedThroughSec) + 1);
         } else {
@@ -2414,6 +2431,9 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
       }
       seenPageKeys.add(pageKey);
       mergeVodCommentPage(page);
+      // 表示可能な本文がないページでも、取得位置自体は進んでいる。
+      // コメント件数だけを基準にすると、空ページ相当の区間で先読み位置が止まる。
+      vodLoadedThroughSec = Math.max(vodLoadedThroughSec, maxOffset);
       pageCount += 1;
       lastProgressOffset = maxOffset;
       offset = Math.floor(maxOffset) + 1;
@@ -2421,8 +2441,15 @@ async function fetchVodCommentsBestEffort(videoId, startOffset = 0, generation =
       vodCommentsReady = true;
       if (vodChatStatus) vodChatStatus.textContent = `アーカイブチャット先読み中…（${vodComments.length}件）`;
       if (comments.pageInfo?.hasNextPage === false) { vodFetchDone = true; break; }
+      // 300ページごとに短く譲るが、VOD全体の取得は打ち切らない。
+      // 長時間・高コメント数のアーカイブでも、数分後に永久停止しないようにする。
+      if (pageCount >= MAX_PAGES_PER_BATCH) {
+        pageCount = 0;
+        vodDebugFetchWaitReason = "batch-yield";
+        await new Promise(resolve => setTimeout(resolve, 650));
+        if (generation !== vodFetchGeneration || controller.signal.aborted) break;
+      }
     }
-    if (pageCount >= MAX_PAGES) vodChatUnavailableReason = "安全上の取得上限に達しました。取得済みチャットを表示します。";
     if (!vodComments.length && !vodChatUnavailableReason) vodChatUnavailableReason = "このアーカイブの過去チャットは取得できませんでした。";
   } catch (error) {
     if (error?.name !== "AbortError" && generation === vodFetchGeneration) vodChatUnavailableReason = "プロキシ通信に失敗しました";
