@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Twitch Custom Player</title>
-  <link rel="stylesheet" href="style.css?v=9.7.28" />
+  <link rel="stylesheet" href="style.css?v=9.7.15" />
 </head>
 <body>
   <div id="app" class="app">
@@ -13,7 +13,7 @@
       <header class="home-header">
         <div class="brand-wrap">
           <div class="brand-logo">twitch</div>
-          <span id="app-version-badge" class="version-badge">v9.7.28</span>
+          <span id="app-version-badge" class="version-badge">v9.7.19</span>
         </div>
         <div class="home-header-actions">
           <button id="login-btn" type="button" class="twitch-btn">ログイン</button>
@@ -172,15 +172,8 @@
           </div>
           <iframe id="twitch-chat" class="chat-frame" title="Twitch Chat"></iframe>
           <div id="vod-chat-panel" class="vod-chat-panel" hidden>
-            <div class="vod-chat-header-row">
-              <div id="vod-chat-status" class="vod-chat-status">アーカイブチャットを準備中...</div>
-              <label class="vod-time-toggle" title="時間表示の切り替え">
-                <span>時間</span>
-                <input id="vod-chat-time-toggle" type="checkbox" checked />
-              </label>
-            </div>
+            <div id="vod-chat-status" class="vod-chat-status">アーカイブチャットを準備中...</div>
             <div id="vod-chat-messages" class="vod-chat-messages"></div>
-            <button id="vod-chat-latest-btn" class="vod-chat-latest-btn" type="button" hidden>↓ 最新のコメント</button>
           </div>
         </section>
       </main>
@@ -579,6 +572,6 @@
   </div>
 
   <script src="https://player.twitch.tv/js/embed/v1.js" onerror="window.__TWITCH_SDK_FAILED__ = true;"></script>
-  <script src="app.js?v=9.7.28"></script>
+  <script src="app.js?v=9.7.19"></script>
 </body>
 </html>
