@@ -1141,7 +1141,7 @@ button {
   overflow: hidden;
 }
 
-.landscape-stage .settings-modal {
+:is(.landscape-stage, .player-container) .settings-modal {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1153,7 +1153,7 @@ button {
   z-index: 20000;
 }
 
-.landscape-stage .settings-modal .settings-card,
+:is(.landscape-stage, .player-container) .settings-modal .settings-card,
 .settings-modal.is-landscape .settings-card {
   transform: none !important;
   width: min(560px, 92%) !important;
@@ -1735,4 +1735,18 @@ button {
 
 .vod-chat-panel.hide-time .vod-chat-time {
   display: none;
+}
+
+/* 横画面: iframeは移動すると再読み込みされるため、DOMを動かさずCSSで全画面にする */
+.player-container.is-landscape {
+  position: fixed; z-index: 1001;
+  left: 50%; top: calc(50% - 24px);
+  width: min(calc(100vw * 16 / 9), calc(100dvh - 48px)); height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+@media (orientation: landscape) {
+  .player-container.is-landscape {
+    top: 50%; width: min(100vw, calc(100dvh * 16 / 9)); height: 100dvh;
+    transform: translate(-50%, -50%);
+  }
 }

@@ -942,9 +942,6 @@ async function toggleFollowingSwitcher() {
   if (!isLandscape) return;
   if (switcherOpen) { closeFollowingSwitcher(); showOverlayControls(true); return; }
   switcherOpen = true; clearTimeout(addonAutoHideTimer);
-  if (landscapeStage && followingSwitcherPopover.parentElement !== landscapeStage) {
-    landscapeStage.appendChild(followingSwitcherPopover);
-  }
   followingSwitcherPopover.hidden = false; followingSwitcherPopover.classList.remove("is-hidden");
   await renderFollowingSwitcher({ force: false });
 }
@@ -1474,8 +1471,8 @@ function showSettingsView(viewName) { if (typeof closeCustomSelectMenu === "func
 function openSettingsModal(initialView = "main") {
   closeFollowingSwitcher();
   syncSettingsUI(); syncStatsUI(); refreshQualitySummary(); showSettingsView(initialView);
-  if (isLandscape && landscapeStage && settingsModal.parentElement !== landscapeStage) {
-    landscapeStage.appendChild(settingsModal);
+  if (isLandscape && settingsModal.parentElement !== playerContainer) {
+    playerContainer.appendChild(settingsModal);
   } else if (!isLandscape && settingsModal.parentElement !== document.body) {
     document.body.appendChild(settingsModal);
   }
@@ -1494,7 +1491,7 @@ function syncOrientationMode() {
 }
 function enterLandscape() {
   const ch = normalizeChannel(currentChannel || input.value); isLandscape = true;
-  landscapeSlot.appendChild(playerContainer); landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
+  landscapeOverlay.hidden = false; document.body.style.overflow = "hidden";
   clearAllDanmaku();
   syncOrientationMode(); syncAddonVisibility(); recalcDanmakuMetrics(); showOverlayControls(true);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
@@ -1506,8 +1503,7 @@ function enterLandscape() {
 function exitLandscape() {
   isLandscape = false; closeFollowingSwitcher(); settingsModal.classList.remove("is-landscape"); landscapeOverlay.classList.remove("is-os-landscape");
   if (settingsModal.parentElement !== document.body) document.body.appendChild(settingsModal);
-  if (followingSwitcherPopover.parentElement !== playerContainer) playerContainer.appendChild(followingSwitcherPopover);
-  playerWrap.appendChild(playerContainer); landscapeOverlay.hidden = true; document.body.style.overflow = "";
+  landscapeOverlay.hidden = true; document.body.style.overflow = "";
   recalcDanmakuMetrics(); syncAddonVisibility(); showOverlayControls(false);
   if (playbackMode === "vod" && twitchPlayer && playerReady) {
     try { if (twitchPlayer.isPaused?.()) twitchPlayer.play?.(); } catch {}
@@ -1638,8 +1634,8 @@ function openCustomSelectMenu(sel, trigger) {
   }
   closeCustomSelectMenu();
 
-  const host = (isLandscape && landscapeStage && settingsModal.parentElement === landscapeStage)
-    ? landscapeStage
+  const host = (isLandscape && settingsModal.parentElement === playerContainer)
+    ? playerContainer
     : document.body;
 
   const menu = document.createElement("div");
@@ -1676,7 +1672,7 @@ function openCustomSelectMenu(sel, trigger) {
   // 位置計算（rotationを考慮するためhost内の相対座標またはclient座標で配置）
   const hostRect = host.getBoundingClientRect();
   const trigRect = trigger.getBoundingClientRect();
-  const rotated = isLandscape && !window.matchMedia("(orientation: landscape)").matches && host === landscapeStage;
+  const rotated = isLandscape && !window.matchMedia("(orientation: landscape)").matches && host === playerContainer;
 
   menu.style.position = rotated ? "absolute" : "fixed";
   if (rotated) {
