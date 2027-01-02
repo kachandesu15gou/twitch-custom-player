@@ -1754,81 +1754,17 @@ button {
 #vod-skip-bar { display: flex; justify-content: center; gap: 16px; padding: 6px; flex-shrink: 0; }
 #vod-skip-bar[hidden], #vod-settings[hidden] { display: none !important; }
 #vod-skip-bar button { min-width: 64px; height: 36px; border-radius: 999px; background: rgba(255,255,255,0.18); color: #fff; font-weight: 700; touch-action: manipulation; }
-/* 横画面: 映像の外（黒帯）に置くので、Twitchの操作画面に触れない */
-#vod-skip-bar.is-fs { position: fixed; z-index: 1002; left: 0; right: 0; bottom: env(safe-area-inset-bottom, 0px); padding: 0; height: 48px; align-items: center; gap: 48px; pointer-events: none; }
-#vod-skip-bar.is-fs button { pointer-events: auto; height: 32px; min-width: 60px; font-size: 0.75rem; transform: rotate(90deg); }
+/* 横画面: 右の黒帯の上寄り。弾・⋯と同時に表示／非表示 */
+#vod-skip-bar.is-fs { position: fixed; z-index: 1002; padding: 0; gap: 8px; flex-direction: row-reverse;
+  right: 12px; bottom: calc((50dvh + 24px - min(100vw * 16 / 9, 100dvh - 48px) / 2) / 2 - 18px); }
+#vod-skip-bar.is-fs button { width: 36px; height: 36px; min-width: 0; padding: 0; font-size: 0.72rem; transform: rotate(90deg); }
+#vod-skip-bar.is-fs.is-hidden { opacity: 0; pointer-events: none; }
 @media (orientation: landscape) {
-  #vod-skip-bar.is-fs { top: 50%; bottom: auto; transform: translateY(-50%); justify-content: space-between; padding: 0 6px; }
+  #vod-skip-bar.is-fs { flex-direction: column; top: 10px; bottom: auto; right: max(4px, calc((100vw - min(100vw, 100dvh * 16 / 9)) / 4 - 18px)); }
   #vod-skip-bar.is-fs button { transform: none; }
 }
 #home-reload-btn:disabled { opacity: 0.35; }
 
-
-/* v9.7.30: 疑似横画面VODスキップを黒帯内に小さくまとめる */
-#vod-skip-bar.is-fs.is-pseudo {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  top: auto;
-  width: 100%;
-  height: 48px;
-  padding: 0 8px env(safe-area-inset-bottom, 0px);
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  transform: none;
-  pointer-events: none;
-}
-#vod-skip-bar.is-fs.is-pseudo button {
-  box-sizing: border-box;
-  width: 48px;
-  min-width: 48px;
-  height: 26px;
-  padding: 0 2px;
-  flex: 0 0 48px;
-  font-size: 0.66rem;
-  line-height: 1;
-  white-space: nowrap;
-  transform: rotate(90deg);
-  pointer-events: auto;
-}
-
-
-/* v9.7.31: 疑似横画面のスキップ操作を黒縁の少し内側へ。表示状態は他のHUDと同期。 */
-#vod-skip-bar.is-fs.is-pseudo {
-  bottom: 22px;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-#vod-skip-bar.is-fs.is-pseudo button {
-  width: 44px;
-  min-width: 44px;
-  flex-basis: 44px;
-  height: 24px;
-}
-
-
-/* v9.7.32: スキップボタンを黒縁の上寄りに配置し、HUDと同じタイミングでフェード */
-#vod-skip-bar.is-fs {
-  opacity: 1;
-  transition: opacity 0.22s ease;
-}
-#vod-skip-bar.is-fs.is-controls-hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-#vod-skip-bar.is-fs.is-pseudo {
-  bottom: 34px;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  transform: none;
-}
-#vod-skip-bar.is-fs.is-pseudo button {
-  width: 44px;
-  min-width: 44px;
-  flex-basis: 44px;
-  height: 24px;
-}
-
-#vod-skip-bar.is-fs.is-controls-hidden button { pointer-events: none; }
+/* iOSが長いコメントの文字を勝手に拡大するのを防ぐ */
+.danmaku-layer, .danmaku-item { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+#vod-skip-bar.is-fs { transition: opacity 0.22s ease, transform 0.22s ease; }
