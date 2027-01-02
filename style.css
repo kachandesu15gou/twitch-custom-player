@@ -1590,3 +1590,149 @@ button {
   border-radius: 10px;
   font-size: 0.86rem;
 }
+
+
+/* ===== v9.7.24: Twitch-like VOD chat follow ===== */
+.vod-chat-panel { position: relative; }
+.vod-chat-latest-btn {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 8px 15px;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 999px;
+  background: rgba(55, 55, 62, .76);
+  color: #fff;
+  font-size: .76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 3px 14px rgba(0,0,0,.3);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.vod-chat-latest-btn[hidden] { display: none !important; }
+
+/* ===== v9.7.28: アーカイブチャット本家寄せ（v9.7.25ベース） ===== */
+.vod-chat-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--panel);
+}
+
+.vod-chat-header-row .vod-chat-status {
+  padding: 0;
+  border-bottom: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vod-time-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.vod-time-toggle input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: #3a3a44;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.vod-time-toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s ease;
+}
+
+.vod-time-toggle input[type="checkbox"]:checked {
+  background: #9147ff;
+  border-color: rgba(191, 148, 255, 0.55);
+}
+
+.vod-time-toggle input[type="checkbox"]:checked::after {
+  transform: translateX(12px);
+}
+
+.vod-chat-panel .vod-chat-messages {
+  font-size: 0.94rem;
+  gap: 6px;
+}
+
+.vod-chat-panel .vod-chat-row {
+  display: block;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.vod-chat-panel .vod-chat-time {
+  display: inline;
+  font-size: 0.78rem;
+  margin-right: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vod-chat-panel .vod-chat-user {
+  display: inline;
+  font-weight: 700;
+  margin-right: 5px;
+}
+
+.vod-chat-panel .vod-chat-text {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+
+.vod-chat-panel .vod-chat-emote {
+  display: inline;
+  height: 1.45em;
+  width: auto;
+  max-width: 4em;
+  object-fit: contain;
+  vertical-align: middle;
+  margin: 0 2px;
+}
+
+.vod-chat-panel .vod-chat-row.is-system {
+  display: block;
+  padding: 4px 8px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.vod-chat-panel .vod-chat-row.is-system .vod-chat-user {
+  color: var(--accent-light) !important;
+}
+
+.vod-chat-panel.hide-time .vod-chat-time {
+  display: none;
+}
