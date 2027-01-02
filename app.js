@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.30";
+const APP_VERSION = "v9.7.31";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -850,13 +850,21 @@ function syncAddonVisibility() {
   nativeAddonBar.hidden = !isLandscape;
   if (!isLandscape) { clearTimeout(addonAutoHideTimer); closeFollowingSwitcher(); controlsVisible = true; nativeAddonBar.classList.add("is-hidden"); hudFullscreenBtn.classList.remove("is-hidden"); }
 }
+function syncSkipBarControlVisibility() {
+  const bar = document.getElementById("vod-skip-bar");
+  if (!bar) return;
+  const show = playbackMode === "vod" && vodOpts.skipOn && !viewPlayer.hidden;
+  bar.hidden = !show || (isLandscape && !controlsVisible);
+}
 function hideOverlayControls() {
   if (!isLandscape) return; clearTimeout(addonAutoHideTimer); closeFollowingSwitcher();
   controlsVisible = false; nativeAddonBar.classList.add("is-hidden"); hudFullscreenBtn.classList.add("is-hidden");
+  syncSkipBarControlVisibility();
 }
 function showOverlayControls(autoHide = true) {
   controlsVisible = true; hudFullscreenBtn.classList.remove("is-hidden");
   if (isLandscape) { nativeAddonBar.hidden = false; nativeAddonBar.classList.remove("is-hidden"); } else { nativeAddonBar.hidden = true; closeFollowingSwitcher(); }
+  syncSkipBarControlVisibility();
   clearTimeout(addonAutoHideTimer);
   if (autoHide && isLandscape && !switcherOpen && settingsModal.hidden) {
     addonAutoHideTimer = setTimeout(() => { if (settingsModal.hidden && isLandscape && !switcherOpen) hideOverlayControls(); }, 3200);
@@ -1225,7 +1233,9 @@ function createEmoteImgElement(emote, heightPx, className) {
 }
 
 function getEffectiveDanmakuSize() {
-  const base = Math.max(10, Number(settings.size) || 24);
+  // 保存データが古い/不正な値でも、横画面で極端に大きくならないよう設定UIの範囲に制限。
+  const raw = Number(settings.size);
+  const base = Math.max(10, Math.min(42, Number.isFinite(raw) && raw > 0 ? raw : 24));
   return isLandscape ? base : Math.max(10, Math.round(base * 0.62));
 }
 function getEffectiveDanmakuWeight() {
@@ -1414,6 +1424,14 @@ function spawnDanmaku(text, emotes = [], opts = {}) {
   emitDanmakuNow(text, emotes, opts, { fromQueue: false });
 }
 
+// Bits・サブスク等のTwitchシステム通知は、英文のまま弾幕に流さない。
+function isTwitchMonetizationNotice(text, tagsStr = "") {
+  const msgId = parseTagValue(tagsStr, "msg-id").toLowerCase();
+  if (/^(cheer|sub|resub|subgift|anonsubgift|submysterygift|giftpaidupgrade|primepaidupgrade|standardpayforward|communitypayforward|announcement)$/.test(msgId)) return true;
+  const t = String(text || "").trim();
+  return /\b(?:cheered|cheer(?:ed)?\s+\d+|\d+\s+bits?|subscribed(?:\s+with\s+prime|\s+at\s+tier\s+\d+)?|resubscribed|renewed\s+their\s+subscription|gifted\s+(?:a\s+)?tier\s+\d+\s+sub|gifted\s+a\s+subscription|is\s+gifting\s+\d+\s+tier\s+\d+\s+subs|converted\s+from\s+a\s+prime\s+sub|anonymous\s+gifter|community\s+gift)/i.test(t);
+}
+
 // ===== 匿名IRC接続 =====
 function disconnectIRC() { ircConnected = false; if (ircSocket) { try { ircSocket.close(); } catch {} ircSocket = null; } updateStatsOverlay(); }
 function connectIRC(channel, { showStatus = true } = {}) {
@@ -1433,7 +1451,10 @@ function connectIRC(channel, { showStatus = true } = {}) {
         const rid = parseTagValue(tagsStr, "room-id"); if (rid && rid !== currentRoomId) { currentRoomId = rid; loadThirdPartyEmotes(rid); }
         const idx = rest.indexOf(" PRIVMSG #"); if (idx === -1) continue;
         const ms = rest.slice(idx).indexOf(" :");
-        if (ms !== -1) spawnDanmaku(rest.slice(idx + ms + 2).trim(), parseEmotesTag(tagsStr), { username: parseTagValue(tagsStr, "display-name"), color: parseTagValue(tagsStr, "color") });
+        if (ms !== -1) {
+          const messageText = rest.slice(idx + ms + 2).trim();
+          if (!isTwitchMonetizationNotice(messageText, tagsStr)) spawnDanmaku(messageText, parseEmotesTag(tagsStr), { username: parseTagValue(tagsStr, "display-name"), color: parseTagValue(tagsStr, "color") });
+        }
       }
     }
   });
@@ -2454,7 +2475,7 @@ function normalizeVodComment(node) {
   const offsetSec = Number(node?.contentOffsetSeconds);
   const seq = ++vodGlobalSeq;
   const key = node?.id ? String(node.id) : `${offsetSec}|${node?.commenter?.login || node?.commenter?.displayName || ""}|${text}`;
-  const isSystemNotice = /\b(subscribed (with Prime|at Tier \d)|gifted a Tier \d sub|is gifting \d+ Tier \d Subs|converted from a Prime sub|raided with a party of)/i.test(text);
+  const isSystemNotice = isTwitchMonetizationNotice(text) || /\b(?:raided with a party of|is now following)/i.test(text);
   return {
     key,
     seq,
@@ -2790,7 +2811,7 @@ function startVodReplayLoop(videoId) {
         vodRenderedCommentKeys.add(c.key);
         if (isOverMaxChars(c.text) || isBlockedByNG(c.text)) continue;
         appendVodChatMessage(c);
-        if (settings.enabled && !c.isSystem) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
+        if (settings.enabled && !c.isSystem && !isTwitchMonetizationNotice(c.text)) spawnDanmaku(c.text, c.emotes || [], { username: c.username, color: c.color });
       }
     }
 

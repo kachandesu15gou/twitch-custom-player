@@ -1795,3 +1795,16 @@ button {
   transform: rotate(90deg);
   pointer-events: auto;
 }
+
+
+/* v9.7.31: 疑似横画面のスキップ操作を黒縁の少し内側へ。表示状態は他のHUDと同期。 */
+#vod-skip-bar.is-fs.is-pseudo {
+  bottom: 22px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+#vod-skip-bar.is-fs.is-pseudo button {
+  width: 44px;
+  min-width: 44px;
+  flex-basis: 44px;
+  height: 24px;
+}
