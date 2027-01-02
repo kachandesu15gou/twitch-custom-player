@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101827"><title>HLS.js MMS 操作テスト</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}*{box-sizing:border-box}body{margin:0;padding:16px;background:#0b1020;color:#e5e7eb;line-height:1.5}main{max-width:760px;margin:auto}h1{font-size:1.3rem}video{width:100%;max-height:48vh;background:#000;border-radius:10px}button,select{font:inherit;border:0;border-radius:8px;padding:10px 13px;margin:4px;background:#2563eb;color:white}button.secondary{background:#475569}input[type=range]{width:100%;accent-color:#60a5fa}.panel{background:#151f31;border:1px solid #2c3b52;border-radius:10px;padding:12px;margin:12px 0}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.muted{color:#aebbd0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.item{background:#111a2a;border:1px solid #2a3950;padding:9px;border-radius:8px;overflow-wrap:anywhere}.key{display:block;font-size:12px;color:#94a3b8}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#080d18;padding:10px;border-radius:8px;max-height:240px;overflow:auto;font-size:12px}.good{color:#86efac}.warn{color:#fde68a}.bad{color:#fca5a5}@media(max-width:480px){body{padding:12px}.grid{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>HLS.js＋MMS 操作テスト</h1>
+<p class="muted">Mux公開HLS動画で、シーク・画質変更・一時停止／再開を検証します。Twitchには接続しません。</p>
+<div class="panel"><strong>動画：</strong><code>https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8</code><br><span class="muted">HLS.js v1.7.2 / ManagedMediaSource優先</span></div>
+<video id="v" playsinline webkit-playsinline controls></video>
+<div class="panel">
+<div class="row"><button id="start">読み込み・再生</button><button id="toggle" class="secondary" disabled>一時停止</button><button id="restart" class="secondary">最初から</button></div>
+<div class="row" style="justify-content:space-between;margin-top:12px"><label for="seek">シーク</label><span id="clock">0:00 / --:--</span></div>
+<input id="seek" type="range" min="0" max="1000" value="0" disabled>
+<div class="row" style="margin-top:8px"><label for="quality">画質</label><select id="quality" disabled><option value="-1">自動</option></select><span id="qinfo" class="muted">未読み込み</span></div>
+</div>
+<p id="status" class="warn">待機中。「読み込み・再生」を押してください。</p>
+<h2>状態</h2><div id="metrics" class="grid"></div>
+<h2>イベント履歴</h2><pre id="history">まだありません</pre><h2>エラー</h2><pre id="errors">なし</pre>
+<div class="row"><button id="copy">診断結果をコピー</button><button id="clear" class="secondary">履歴消去</button></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.2/dist/hls.min.js"></script>
+<script>
+(()=>{"use strict";
+const $=id=>document.getElementById(id),v=$("v"),URL="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
+let h=null,events=[],errs=[],levels=[],mms=false,manifest=false,attached=false,fatal=false,scrubbing=false,maxTime=0;
+const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+":"+String(Math.floor(n%60)).padStart(2,"0"):"--:--";
+function log(s){events.push(new Date().toLocaleTimeString("ja-JP",{hour12:false})+" "+s);if(events.length>150)events.shift();$("history").textContent=events.join("\n")}
+function error(s){errs.push(s);$("errors").textContent=errs.join("\n");fatal=true}
+function metric(k,val){let d=document.createElement("div");d.className="item";let a=document.createElement("span");a.className="key";a.textContent=k;let b=document.createElement("strong");b.textContent=val;d.append(a,b);return d}
+function render(){let t=v.currentTime,d=v.duration;$("clock").textContent=fmt(t)+" / "+fmt(d);if(!scrubbing&&Number.isFinite(d)&&d>0)$("seek").value=Math.round(t/d*1000);$("metrics").replaceChildren(...[
+["HLS.js",window.Hls?Hls.version:"読み込み失敗"],["MMS選択",String(mms)],["manifest",String(manifest)],["media attached",String(attached)],["currentTime",Number.isFinite(t)?t.toFixed(2)+"秒":"不明"],["duration",Number.isFinite(d)?d.toFixed(2)+"秒":"不明"],["readyState",v.readyState],["networkState",v.networkState],["再生状態",v.paused?"一時停止":"再生中"],["最大到達位置",maxTime.toFixed(2)+"秒"],["致命的エラー",String(fatal)],["video error",v.error?v.error.code+" "+v.error.message:"なし"]
+].map(x=>metric(...x)))}
+function stop(){if(h){h.destroy();h=null}v.pause();v.removeAttribute("src");v.load()}
+function start(){stop();events=[];errs=[];levels=[];mms=false;manifest=false;attached=false;fatal=false;maxTime=0;$("history").textContent="";$("errors").textContent="なし";
+if(!window.Hls||!Hls.isSupported()||!window.ManagedMediaSource){error("HLS.jsまたはMMSが利用できません");render();return}
+try{h=new Hls({enableWorker:true,lowLatencyMode:false,backBufferLength:60,preferManagedMediaSource:true});mms=Hls.getMediaSource(true)===window.ManagedMediaSource;log("HLS.js "+Hls.version+" / MMS選択="+mms);
+h.on(Hls.Events.MEDIA_ATTACHED,()=>{attached=true;log("MEDIA_ATTACHED");render()});
+h.on(Hls.Events.MANIFEST_PARSED,(_,data)=>{manifest=true;levels=h.levels;$("quality").replaceChildren(new Option("自動","-1"));levels.forEach((x,i)=>$("quality").add(new Option((x.height||("Level "+i))+"p"+(x.bitrate?" / "+Math.round(x.bitrate/1000)+"kbps":""),String(i))));$("quality").disabled=false;$("seek").disabled=false;$("toggle").disabled=false;$("qinfo").textContent=levels.length+"段階";log("MANIFEST_PARSED levels="+levels.length);$("status").textContent="読み込み成功・再生中";$("status").className="good";v.play().catch(e=>log("play拒否 "+e.message));render()});
+h.on(Hls.Events.LEVEL_SWITCHED,(_,d)=>log("画質切替 level="+d.level+" height="+(levels[d.level]?.height||"?")));
+h.on(Hls.Events.ERROR,(_,d)=>{log("HLS ERROR "+d.type+" "+d.details+" fatal="+d.fatal);if(d.fatal){fatal=true;error(d.details);$("status").textContent="致命的エラー";$("status").className="bad"}render()});
+h.attachMedia(v);h.loadSource(URL);log("attachMedia/loadSource実行");$("status").textContent="読み込み中…";
+}catch(e){error(e.name+": "+e.message)}render()}
+$("start").onclick=start;$("restart").onclick=start;$("toggle").onclick=()=>v.paused?v.play():v.pause();
+$("quality").onchange=()=>{if(!h)return;let n=Number($("quality").value);h.currentLevel=n;log("画質指定 "+(n<0?"自動":n+" / "+levels[n]?.height+"p"))};
+$("seek").oninput=()=>{scrubbing=true;if(Number.isFinite(v.duration))$("clock").textContent=fmt(v.duration*Number($("seek").value)/1000)+" / "+fmt(v.duration)};
+$("seek").onchange=()=>{if(Number.isFinite(v.duration)){let t=v.duration*Number($("seek").value)/1000;log("シーク "+t.toFixed(2)+"秒");v.currentTime=t}scrubbing=false};
+["loadstart","loadedmetadata","canplay","playing","pause","play","waiting","stalled","seeking","seeked","ended","error"].forEach(e=>v.addEventListener(e,()=>{log("video "+e);if(e==="playing"){$("status").textContent="再生中";$("status").className="good"}if(e==="error"&&v.error)error("video "+v.error.code+" "+v.error.message);render()}));
+v.addEventListener("timeupdate",()=>{maxTime=Math.max(maxTime,v.currentTime);render()});
+$("copy").onclick=async()=>{let s=["=== HLS.js MMS 操作テスト ===","日時 "+new Date().toISOString(),"UA "+navigator.userAgent,"HLS.js "+(window.Hls?Hls.version:"なし"),"MMS "+mms,"manifest "+manifest,"attached "+attached,"currentTime "+v.currentTime,"duration "+v.duration,"readyState "+v.readyState,"networkState "+v.networkState,"paused "+v.paused,"maxTime "+maxTime,"fatal "+fatal,"videoError "+(v.error?v.error.code+" "+v.error.message:"なし"),"levels "+levels.map((x,i)=>i+":"+x.height+"p").join(", "),"selectedLevel "+(h?h.currentLevel:"なし"),"--- events ---",events.join("\n"),"--- errors ---",errs.join("\n")||"なし"].join("\n");try{await navigator.clipboard.writeText(s);$("status").textContent="コピーしました"}catch(e){let a=document.createElement("textarea");a.value=s;document.body.append(a);a.select();let ok=document.execCommand("copy");a.remove();$("status").textContent=ok?"コピーしました":"履歴を長押ししてコピーしてください"}};
+$("clear").onclick=()=>{events=[];log("履歴消去")};setInterval(render,1000);log("ページ起動 MMS="+typeof ManagedMediaSource+" MediaSource="+typeof MediaSource);render();
+})();
+</script></body></html>
