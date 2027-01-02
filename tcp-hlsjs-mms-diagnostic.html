@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>Twitch Custom Player - HLS.js / ManagedMediaSource 診断</title>
+  <style>
+    :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 18px; background: #0b1020; color: #e5e7eb; line-height: 1.5; }
+    main { width: min(760px, 100%); margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    p { color: #cbd5e1; }
+    .note { padding: 12px; background: #172033; border: 1px solid #334155; border-radius: 10px; margin: 14px 0; }
+    video { display: block; width: 100%; max-height: 52vh; background: #000; border-radius: 10px; margin: 14px 0; }
+    button { appearance: none; border: 0; border-radius: 9px; padding: 11px 14px; margin: 4px 5px 4px 0; color: white; background: #2563eb; font-size: 15px; }
+    button.secondary { background: #475569; }
+    button:disabled { opacity: .45; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .item { min-width: 0; padding: 9px 10px; background: #151d2e; border-radius: 8px; border: 1px solid #263449; }
+    .key { display: block; color: #94a3b8; font-size: 12px; }
+    .value { display: block; overflow-wrap: anywhere; font-size: 14px; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; background: #080d18; padding: 12px; border-radius: 8px; font-size: 12px; }
+    .good { color: #86efac; } .bad { color: #fca5a5; } .warn { color: #fde68a; }
+    @media (max-width: 480px) { body { padding: 13px; } .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>HLS.js + ManagedMediaSource 診断</h1>
+  <p>公開HLS動画を使い、iPhoneのホーム画面Webアプリ上でHLS.js経由の再生を確認します。</p>
+  <div class="note">
+    <strong>テスト対象：</strong><br>
+    Mux 公開HLS動画<br>
+    <code>https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8</code><br><br>
+    このページはTwitchへ接続せず、広告回避も行いません。既存アプリのファイルも変更しません。
+  </div>
+
+  <video id="video" controls playsinline webkit-playsinline preload="auto"></video>
+  <div>
+    <button id="start">HLS.jsで読み込む</button>
+    <button id="stop" class="secondary">停止・破棄</button>
+    <button id="copy">診断結果をコピー</button>
+  </div>
+  <p id="status" class="warn">待機中。最初に「HLS.jsで読み込む」を押してください。</p>
+
+  <h2>診断結果</h2>
+  <div class="grid" id="metrics"></div>
+  <h2>イベント履歴</h2>
+  <pre id="history">（まだイベントはありません）</pre>
+  <h2>エラー詳細</h2>
+  <pre id="errors">なし</pre>
+</main>
+
+<!-- バージョンを固定し、テスト結果を再現しやすくする -->
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.2/dist/hls.min.js"></script>
+<script>
+(() => {
+  "use strict";
+  const HLS_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
+  const video = document.getElementById("video");
+  const statusEl = document.getElementById("status");
+  const metricsEl = document.getElementById("metrics");
+  const historyEl = document.getElementById("history");
+  const errorsEl = document.getElementById("errors");
+  let hls = null;
+  let history = [];
+  let errors = [];
+  let startedAt = null;
+  let timer = null;
+  let hlsManifestLoaded = false;
+  let hlsMediaAttached = false;
+  let hlsFatalError = false;
+  let mmsObserved = false;
+
+  const hasMMS = typeof window.ManagedMediaSource !== "undefined";
+  const hasMS = typeof window.MediaSource !== "undefined";
+  const nativeHls = video.canPlayType("application/vnd.apple.mpegurl") || "(空文字)";
+  const ua = navigator.userAgent;
+
+  function stamp() {
+    return new Date().toLocaleTimeString("ja-JP", { hour12: false });
+  }
+  function log(message) {
+    history.push(stamp() + " " + message);
+    if (history.length > 120) history.shift();
+    historyEl.textContent = history.join("\n");
+  }
+  function addError(message) {
+    errors.push(stamp() + " " + message);
+    errorsEl.textContent = errors.join("\n");
+    hlsFatalError = true;
+  }
+  function setStatus(message, cls = "warn") {
+    statusEl.className = cls;
+    statusEl.textContent = message;
+  }
+  function metric(label, value, cls = "") {
+    const el = document.createElement("div");
+    el.className = "item";
+    const k = document.createElement("span");
+    k.className = "key";
+    k.textContent = label;
+    const v = document.createElement("span");
+    v.className = "value " + cls;
+    v.textContent = value;
+    el.append(k, v);
+    return el;
+  }
+  function yesNo(value) { return value ? "はい" : "いいえ"; }
+
+  function renderMetrics() {
+    const currentTime = Number.isFinite(video.currentTime) ? video.currentTime.toFixed(2) + " 秒" : "取得不可";
+    const duration = Number.isFinite(video.duration) ? video.duration.toFixed(2) + " 秒" :
+      (video.duration === Infinity ? "ライブ（Infinity）" : "取得不可");
+    const hlsVersion = window.Hls ? (Hls.version || "取得不可") : "読み込み失敗";
+    const mediaSourceType = video.srcObject && video.srcObject.constructor
+      ? video.srcObject.constructor.name : "srcObjectなし";
+    let selectedMms = "判定不可";
+    try {
+      selectedMms = window.Hls && typeof Hls.getMediaSource === "function"
+        ? (Hls.getMediaSource(true) === window.ManagedMediaSource ? "はい" : "いいえ")
+        : "このHLS.js版ではAPIなし";
+    } catch (e) { selectedMms = "判定エラー: " + e.message; }
+    const sourceChild = video.querySelector("source");
+    const rows = [
+      ["HLS.js 読み込み", yesNo(!!window.Hls), window.Hls ? "good" : "bad"],
+      ["HLS.js バージョン", hlsVersion],
+      ["HLS.js 対応判定", window.Hls ? yesNo(Hls.isSupported()) : "判定不可"],
+      ["ManagedMediaSource API", typeof window.ManagedMediaSource],
+      ["MediaSource API", typeof window.MediaSource],
+      ["ネイティブHLS判定", nativeHls],
+      ["HLS.js manifest 読込", yesNo(hlsManifestLoaded)],
+      ["HLS.js media 接続", yesNo(hlsMediaAttached)],
+      ["HLS.jsが選択するMediaSource", selectedMms],
+      ["MMS接続の補助証拠", sourceChild ? "video内にsource要素あり" : "source要素なし"],
+      ["disableRemotePlayback", String(video.disableRemotePlayback)],
+      ["video.srcObject", mediaSourceType],
+      ["video.currentTime", currentTime],
+      ["video.duration", duration],
+      ["video.readyState", video.readyState + " (" + readyStateName(video.readyState) + ")"],
+      ["video.networkState", video.networkState + " (" + networkStateName(video.networkState) + ")"],
+      ["canplay 発生", yesNo(history.some(x => x.includes("動画イベント: canplay")))],
+      ["playing 発生", yesNo(history.some(x => x.includes("動画イベント: playing")))],
+      ["再生時間が進んだ", startedAt !== null && video.currentTime > startedAt + 0.5 ? "はい" : "未確認"],
+      ["HLS.js fatal error", yesNo(hlsFatalError)],
+      ["動画要素 error", video.error ? (video.error.code + ": " + video.error.message) : "なし"]
+    ];
+    metricsEl.replaceChildren(...rows.map(r => metric(r[0], r[1], r[2] || "")));
+  }
+  function readyStateName(n) {
+    return ["HAVE_NOTHING", "HAVE_METADATA", "HAVE_CURRENT_DATA", "HAVE_FUTURE_DATA", "HAVE_ENOUGH_DATA"][n] || "不明";
+  }
+  function networkStateName(n) {
+    return ["NETWORK_EMPTY", "NETWORK_IDLE", "NETWORK_LOADING", "NETWORK_NO_SOURCE"][n] || "不明";
+  }
+  function report() {
+    return [
+      "=== HLS.js + ManagedMediaSource 診断 ===",
+      "日時: " + new Date().toISOString(),
+      "User Agent: " + ua,
+      "HLS URL: " + HLS_URL,
+      "HLS.js loaded: " + !!window.Hls,
+      "HLS.js version: " + (window.Hls ? Hls.version : "N/A"),
+      "HLS.isSupported(): " + (window.Hls ? Hls.isSupported() : "N/A"),
+      "ManagedMediaSource: " + typeof window.ManagedMediaSource,
+      "MediaSource: " + typeof window.MediaSource,
+      "native HLS canPlayType: " + nativeHls,
+      "manifestLoaded: " + hlsManifestLoaded,
+      "mediaAttached: " + hlsMediaAttached,
+      "MMS observed: " + mmsObserved,
+      "Hls.getMediaSource(true) === ManagedMediaSource: " + (window.Hls && typeof Hls.getMediaSource === "function" ? Hls.getMediaSource(true) === window.ManagedMediaSource : "APIなし"),
+      "video source child count: " + video.querySelectorAll("source").length,
+      "video.disableRemotePlayback: " + video.disableRemotePlayback,
+      "video.src: " + (video.currentSrc || video.src || "(空)"),
+      "video.srcObject constructor: " + (video.srcObject && video.srcObject.constructor ? video.srcObject.constructor.name : "なし"),
+      "currentTime: " + video.currentTime,
+      "duration: " + video.duration,
+      "readyState: " + video.readyState,
+      "networkState: " + video.networkState,
+      "paused: " + video.paused,
+      "video error: " + (video.error ? video.error.code + " " + video.error.message : "なし"),
+      "",
+      "=== イベント履歴 ===",
+      history.join("\n") || "なし",
+      "",
+      "=== エラー ===",
+      errors.join("\n") || "なし"
+    ].join("\n");
+  }
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (hls) {
+      try { hls.destroy(); } catch (e) { addError("HLS.js destroy: " + e.message); }
+      hls = null;
+    }
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    log("HLS.jsインスタンスを破棄し、videoをリセット");
+    renderMetrics();
+  }
+
+  const videoEvents = ["loadstart","loadedmetadata","loadeddata","canplay","canplaythrough","play","playing","pause","waiting","stalled","seeking","seeked","ended","emptied","error","durationchange","timeupdate"];
+  videoEvents.forEach(name => {
+    video.addEventListener(name, () => {
+      log("動画イベント: " + name +
+        (name === "timeupdate" ? " currentTime=" + video.currentTime.toFixed(2) : ""));
+      if (name === "playing" && startedAt === null) startedAt = video.currentTime;
+      if (name === "error" && video.error) addError("video error code=" + video.error.code + " message=" + video.error.message);
+      renderMetrics();
+    });
+  });
+
+  document.getElementById("start").addEventListener("click", () => {
+    history = [];
+    errors = [];
+    hlsManifestLoaded = false;
+    hlsMediaAttached = false;
+    hlsFatalError = false;
+    mmsObserved = false;
+    startedAt = null;
+    historyEl.textContent = "";
+    errorsEl.textContent = "なし";
+    if (timer) clearInterval(timer);
+    if (hls) { try { hls.destroy(); } catch (_) {} hls = null; }
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+
+    log("診断開始");
+    log("HLS.js global: " + typeof window.Hls);
+    log("ManagedMediaSource: " + typeof window.ManagedMediaSource);
+    log("MediaSource: " + typeof window.MediaSource);
+    log("ネイティブHLS canPlayType: " + nativeHls);
+
+    if (!window.Hls) {
+      addError("HLS.jsライブラリを読み込めませんでした。CDNへの接続、コンテンツブロッカー、通信状態を確認してください。");
+      setStatus("HLS.jsの読み込みに失敗しました。", "bad");
+      renderMetrics();
+      return;
+    }
+    if (!Hls.isSupported()) {
+      addError("Hls.isSupported() が false です。MMSを含むMediaSource系の利用条件を満たしていない可能性があります。");
+      setStatus("この環境ではHLS.jsが対応外と判定しました。", "bad");
+      renderMetrics();
+      return;
+    }
+
+    // SafariではMMSを明示的に優先する。
+    // Hls.getMediaSource(true)でHLS.jsが選択するMediaSource実装も検査する。
+    if (typeof window.ManagedMediaSource === "undefined") {
+      addError("ManagedMediaSource APIがありません。MMS経由のテストとしては成立しません。");
+      setStatus("ManagedMediaSourceがないため、MMSテストを中止しました。", "bad");
+      renderMetrics();
+      return;
+    }
+
+    try {
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        backBufferLength: 30,
+        preferManagedMediaSource: true
+      });
+      if (typeof Hls.getMediaSource === "function") {
+        mmsObserved = Hls.getMediaSource(true) === window.ManagedMediaSource;
+        log("Hls.getMediaSource(true) がManagedMediaSourceを選択: " + mmsObserved);
+      } else {
+        log("Hls.getMediaSource() APIがないため、MMS選択を直接確認できません");
+      }
+      log("HLS.jsインスタンス作成。version=" + Hls.version);
+      hls.on(Hls.Events.MEDIA_ATTACHING, (_, data) => {
+        log("HLS.js MEDIA_ATTACHING: media=" + (data.media ? data.media.tagName : "不明"));
+      });
+      hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+        hlsMediaAttached = true;
+        log("HLS.js MEDIA_ATTACHED");
+        log("video内source要素数=" + video.querySelectorAll("source").length +
+          ", disableRemotePlayback=" + video.disableRemotePlayback);
+        // HLS.jsがvideoへ接続したMediaSourceの実体を確認する。
+        // Safari/MMSでは内部実装の詳細がブラウザに隠されるため、
+        // このイベントだけでMMS使用と断定はしない。
+        const src = video.src || "";
+        log("video.src scheme=" + (src.startsWith("blob:") ? "blob:" : (src || "(空)")));
+        renderMetrics();
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+        hlsManifestLoaded = true;
+        log("HLS.js MANIFEST_PARSED: levels=" + (data.levels ? data.levels.length : "不明"));
+        setStatus("マニフェスト読み込み成功。再生を開始します…", "good");
+        renderMetrics();
+        video.play().then(() => log("video.play() promise resolved"))
+          .catch(err => {
+            log("video.play() promise rejected: " + err.name + ": " + err.message);
+            setStatus("読み込みはできました。再生ボタンをもう一度押してください。", "warn");
+          });
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => log("画質レベル変更: level=" + data.level));
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        const detail = "HLS.js ERROR type=" + data.type + " details=" + data.details +
+          " fatal=" + data.fatal + (data.reason ? " reason=" + data.reason : "");
+        log(detail);
+        if (data.fatal) {
+          addError(detail);
+          setStatus("HLS.jsの致命的エラーが発生しました。", "bad");
+        }
+        renderMetrics();
+      });
+
+      hls.attachMedia(video);
+      log("attachMedia(video) 実行");
+      hls.loadSource(HLS_URL);
+      log("loadSource(URL) 実行");
+      setStatus("HLS.jsで読み込み中…");
+      timer = setInterval(renderMetrics, 500);
+    } catch (err) {
+      addError("初期化例外: " + err.name + ": " + err.message);
+      setStatus("初期化中にエラーが発生しました。", "bad");
+    }
+    renderMetrics();
+  });
+
+  document.getElementById("stop").addEventListener("click", () => {
+    stop();
+    setStatus("停止しました。");
+  });
+  document.getElementById("copy").addEventListener("click", async () => {
+    const value = report();
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus("診断結果をコピーしました。", "good");
+      log("診断結果をクリップボードへコピー");
+    } catch (err) {
+      // iOSやホーム画面WebアプリでClipboard APIが拒否された場合の代替
+      const area = document.createElement("textarea");
+      area.value = value;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (_) {}
+      area.remove();
+      setStatus(ok ? "診断結果をコピーしました。" : "自動コピーできません。下の履歴を長押ししてコピーしてください。", ok ? "good" : "warn");
+    }
+  });
+
+  renderMetrics();
+  log("ページ起動。HLS.js global=" + typeof window.Hls);
+  log("ManagedMediaSource=" + typeof window.ManagedMediaSource + ", MediaSource=" + typeof window.MediaSource);
+})();
+</script>
+</body>
+</html>
