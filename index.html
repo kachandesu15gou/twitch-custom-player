@@ -298,6 +298,14 @@
           <span class="menu-row-value">調査 ›</span>
         </button>
 
+        <div id="vod-settings" hidden>
+          <label class="menu-row-btn"><span>スキップボタン</span><input type="checkbox" id="vod-skip-on"></label>
+          <div class="menu-row-btn"><button type="button" class="ghost-btn small-btn" data-key="skip" data-step="-5">−</button><span id="vod-skip-val"></span><button type="button" class="ghost-btn small-btn" data-key="skip" data-step="5">＋</button></div>
+          <label class="menu-row-btn"><span>チャットのズレ調整</span><input type="checkbox" id="vod-offset-on"></label>
+          <div class="menu-row-btn"><button type="button" class="ghost-btn small-btn" data-key="offset" data-step="-0.5">−</button><span id="vod-offset-val"></span><button type="button" class="ghost-btn small-btn" data-key="offset" data-step="0.5">＋</button></div>
+          <p class="setting-note">＋でチャットが早く、−で遅く表示されます。</p>
+        </div>
+
         <button id="reload-stream-btn" type="button" class="menu-row-btn">
           <span>ストリーム再接続（遅延リセット試行）</span>
           <span class="menu-row-value">再読込 ↻</span>

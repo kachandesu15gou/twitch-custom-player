@@ -707,16 +707,18 @@ function openVideoInPlayer(video, meta = {}) {
   playerChannelSub.textContent = meta.subText || subParts.join("・");
   playerChannelAvatar.textContent = (meta.displayName || video?.user_name || ch || "V").slice(0, 1).toUpperCase();
   switchPage("player");
-  loadVideo(vid, ch, currentVideoTitle);
+  loadVideo(vid, ch, currentVideoTitle, vodResumeSec(vid));
   syncFavoriteButton();
   if (meta.autoLandscape && !isLandscape) enterLandscape();
 }
 function backFromPlayer() {
+  saveVodPosition();
   if (isLandscape) exitLandscape();
   channelLoadSeq += 1;
   stopVodReplayLoop();
   disconnectIRC();
   clearAllDanmaku();
+  document.querySelectorAll("[data-vod-id]").forEach(c => { c.querySelector(".media-sub").textContent = c.dataset.base + vodProgressLabel(c.dataset.vodId); });
   if (twitchPlayer && typeof twitchPlayer.pause === "function") {
     try { twitchPlayer.pause(); } catch {}
   }
@@ -1470,6 +1472,7 @@ function showSettingsView(viewName) { if (typeof closeCustomSelectMenu === "func
 }
 
 function openSettingsModal(initialView = "main") {
+  renderVodSettings();
   closeFollowingSwitcher();
   syncSettingsUI(); syncStatsUI(); refreshQualitySummary(); showSettingsView(initialView);
   if (isLandscape && settingsModal.parentElement !== playerContainer) {
@@ -1519,11 +1522,12 @@ function openInTwitchApp() {
   let url = "";
   if (playbackMode === "vod" && currentVideoId) {
     let sec = 0; try { sec = Number(twitchPlayer?.getCurrentTime?.()) || 0; } catch {}
-    url = `https://www.twitch.tv/videos/${currentVideoId}?t=${twitchTime(sec)}`;
+    url = `twitch://video/${currentVideoId}?t=${twitchTime(sec)}`;
+    setStatus(`アプリで開きます（現在位置 ${twitchTime(sec)}）`);
   } else if (currentChannel) url = `twitch://stream/${currentChannel}`;
   if (!url) return;
   try { twitchPlayer?.pause?.(); } catch {}
-  if (url.startsWith("twitch:")) window.location.href = url; else window.open(url, "_blank", "noopener");
+  window.location.href = url;
 }
 
 function isEditableTarget(t) { return Boolean(t && t.closest("input, textarea, select")); }
@@ -1918,7 +1922,9 @@ async function openChannelPage(loginRaw, hint = {}) {
     card.className = "media-card";
     const thumb = buildVideoThumbUrl(v.thumbnail_url, 320, 180);
     const ago = formatRelativeTime(v.created_at);
-    const subText = [ago, `${formatViewerCount(v.view_count)}回視聴`].filter(Boolean).join("・");
+    const subText = [ago, `${formatViewerCount(v.view_count)}回視聴`].filter(Boolean).join("・") + vodProgressLabel(v.id);
+    card.dataset.vodId = v.id;
+    card.dataset.base = subText.replace(vodProgressLabel(v.id), "");
     card.innerHTML = `<div class="media-thumb-wrap">${thumb ? `<img class="media-thumb" src="${escapeHtml(thumb)}" alt="" loading="lazy">` : ""}<span class="media-duration-badge">${formatDurationText(v.duration)}</span></div><div class="media-meta"><div class="media-title">${escapeHtml(v.title || "アーカイブ")}</div><div class="media-sub">${subText}</div></div>`;
     card.addEventListener("click", () => {
       openVideoInPlayer(v, {
@@ -2767,7 +2773,8 @@ function startVodReplayLoop(videoId) {
 
     if (isInitialSync || wasSeek) {
       // 初回同期も現在位置から開始し、シーク時と同じ新規セッション方式に統一。
-      resetVodCommentSession(videoId, curSec, now, rawApiSec);
+      resetVodCommentSession(videoId, Math.max(0, curSec + vodChatOffset()), now, rawApiSec);
+      vodLastSeekSec = curSec;
     } else {
       vodLastSeekSec = curSec;
       vodLastClockSampleMs = now;
@@ -2777,7 +2784,7 @@ function startVodReplayLoop(videoId) {
     if (vodCommentsReady) {
       while (vodCommentIndex < vodComments.length) {
         const c = vodComments[vodCommentIndex];
-        if (c.offsetSec > curSec) break;
+        if (c.offsetSec > curSec + vodChatOffset()) break;
         vodCommentIndex += 1;
         if (vodRenderedCommentKeys.has(c.key)) continue;
         vodRenderedCommentKeys.add(c.key);
@@ -2829,4 +2836,84 @@ window.__TCP_DEBUG__ = {
   })
 };
 
-document.getElementById("home-reload-btn")?.addEventListener("click", () => window.location.reload());
+
+// ===== アーカイブ: 続きから再生 / スキップ / チャットのズレ調整 =====
+const VOD_OPT_KEY = "tcp_vod_opts", VOD_POS_KEY = "tcp_vod_positions";
+function readJson(key) { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } }
+function writeJson(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch {} }
+const vodOpts = Object.assign({ skipOn: true, skip: 10, offsetOn: false, offset: 0 }, readJson(VOD_OPT_KEY));
+function vodChatOffset() { return vodOpts.offsetOn ? vodOpts.offset : 0; }
+function vodResumeSec(id) { const p = readJson(VOD_POS_KEY)[id]; return p && p.t > 10 && !(p.d && p.t > p.d - 30) ? p.t : 0; }
+function vodProgressLabel(id) { const p = readJson(VOD_POS_KEY)[id]; return p && p.d ? `・${Math.min(100, Math.round(p.t / p.d * 100))}%まで視聴` : ""; }
+function saveVodPosition() {
+  if (playbackMode !== "vod" || !playerReady || !twitchPlayer || !currentVideoId) return;
+  let t = 0, d = 0; try { t = Number(twitchPlayer.getCurrentTime()) || 0; d = Number(twitchPlayer.getDuration?.()) || 0; } catch {}
+  if (t <= 10) return;
+  const all = readJson(VOD_POS_KEY);
+  delete all[currentVideoId]; all[currentVideoId] = { t: Math.floor(t), d: Math.floor(d) };
+  Object.keys(all).sort((a, b) => (all[a].at || 0) - (all[b].at || 0));
+  all[currentVideoId].at = Date.now();
+  Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0)).slice(200).forEach(k => delete all[k]);
+  writeJson(VOD_POS_KEY, all);
+}
+setInterval(saveVodPosition, 5000);
+window.addEventListener("pagehide", saveVodPosition);
+document.addEventListener("visibilitychange", saveVodPosition);
+
+const skipBar = document.createElement("div");
+skipBar.id = "vod-skip-bar"; skipBar.hidden = true;
+skipBar.innerHTML = '<button type="button" data-dir="-1"></button><button type="button" data-dir="1"></button>';
+let skipTarget = null, skipAt = 0;
+skipBar.addEventListener("click", (e) => {
+  const btn = e.target.closest("button");
+  if (!btn || playbackMode !== "vod" || !playerReady || !twitchPlayer) return;
+  try {
+    const now = Date.now();
+    const base = skipTarget !== null && now - skipAt < 1000 ? skipTarget : Number(twitchPlayer.getCurrentTime()) || 0;
+    skipTarget = Math.max(0, base + Number(btn.dataset.dir) * vodOpts.skip); skipAt = now;
+    twitchPlayer.seek(skipTarget);
+  } catch {}
+});
+function syncSkipBar() {
+  const show = playbackMode === "vod" && vodOpts.skipOn && !viewPlayer.hidden;
+  const chatWrap = document.querySelector("#view-player .chat-wrap");
+  if (isLandscape) { if (skipBar.parentElement !== document.body) document.body.appendChild(skipBar); }
+  else if (skipBar.nextElementSibling !== chatWrap) chatWrap.before(skipBar);
+  skipBar.classList.toggle("is-fs", isLandscape);
+  skipBar.hidden = !show;
+  skipBar.children[0].textContent = `−${vodOpts.skip}秒`;
+  skipBar.children[1].textContent = `+${vodOpts.skip}秒`;
+}
+setInterval(syncSkipBar, 300);
+
+const vodSettings = document.getElementById("vod-settings");
+function renderVodSettings() {
+  vodSettings.hidden = playbackMode !== "vod";
+  document.getElementById("vod-skip-on").checked = vodOpts.skipOn;
+  document.getElementById("vod-offset-on").checked = vodOpts.offsetOn;
+  document.getElementById("vod-skip-val").textContent = `${vodOpts.skip}秒`;
+  document.getElementById("vod-offset-val").textContent = `${vodOpts.offset > 0 ? "+" : ""}${vodOpts.offset.toFixed(1)}秒`;
+}
+function updateVodOpts(patch) {
+  const before = vodChatOffset();
+  Object.assign(vodOpts, patch); writeJson(VOD_OPT_KEY, vodOpts);
+  if (before !== vodChatOffset()) vodLastSeekSec = -1; // 次の同期でチャットを作り直す
+  renderVodSettings(); syncSkipBar();
+}
+vodSettings.addEventListener("change", (e) => updateVodOpts({ [e.target.id === "vod-skip-on" ? "skipOn" : "offsetOn"]: e.target.checked }));
+vodSettings.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-key]"); if (!b) return;
+  const key = b.dataset.key, step = Number(b.dataset.step);
+  const [min, max] = key === "skip" ? [5, 60] : [-30, 30];
+  updateVodOpts({ [key]: Math.min(max, Math.max(min, vodOpts[key] + step)) });
+});
+
+// ホームの再読み込み: 直後の3秒は押せない
+const homeReloadBtn = document.getElementById("home-reload-btn");
+function holdReload(ms) { homeReloadBtn.disabled = true; setTimeout(() => { homeReloadBtn.disabled = false; }, ms); }
+let lastReload = 0; try { lastReload = Number(sessionStorage.getItem("tcp_reload_at")) || 0; } catch {}
+if (Date.now() - lastReload < 3000) holdReload(3000 - (Date.now() - lastReload));
+homeReloadBtn.addEventListener("click", () => {
+  holdReload(3000); try { sessionStorage.setItem("tcp_reload_at", String(Date.now())); } catch {}
+  window.location.reload();
+});
