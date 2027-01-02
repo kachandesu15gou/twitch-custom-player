@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>TCP 再生環境チェック</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101014;color:#f5f5f7}
+body{margin:0;padding:22px 16px 40px;max-width:720px;margin-inline:auto}
+h1{font-size:22px;margin:8px 0}p{color:#b9b9c3;line-height:1.6}
+.card{background:#1b1b22;border:1px solid #34343e;border-radius:14px;padding:15px;margin:14px 0}
+.row{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #33333c}
+.row:last-child{border:0}.name{font-weight:600}.value{font-variant-numeric:tabular-nums;text-align:right}
+.ok{color:#5bd68b}.warn{color:#ffc45c}.bad{color:#ff7777}
+button{background:#9147ff;color:white;border:0;border-radius:10px;padding:12px 16px;font-weight:700;font-size:15px}
+small{color:#92929e}.note{font-size:13px}
+</style>
+</head>
+<body>
+<h1>Twitch Custom Player — 再生環境チェック</h1>
+<p>このページはiPhone Safariの再生関連APIを確認するだけの診断ページです。Twitchへの接続、広告検知・除去、動画再生は行いません。既存アプリにも変更を加えません。</p>
+<div class="card" id="results" aria-live="polite">診断中…</div>
+<div class="card">
+  <h2 style="font-size:17px;margin-top:0">結果の見方</h2>
+  <p class="note">MediaSource / ManagedMediaSource / Worker が利用可能でも、Twitchの配信を独自に再生できることや、広告のない映像を取得できることを意味しません。ブラウザ機能の有無だけを確認します。</p>
+  <button id="copy">診断結果をコピー</button>
+  <p id="copyStatus" class="note"></p>
+</div>
+<script>
+(() => {
+  const checks = [
+    ["User Agent", () => navigator.userAgent],
+    ["iOS / iPadOSらしさ", () => /iPhone|iPad|iPod/.test(navigator.userAgent) ? "検出" : "未検出"],
+    ["MediaSource", () => typeof window.MediaSource === "function" ? "利用可能" : "利用不可"],
+    ["ManagedMediaSource", () => typeof window.ManagedMediaSource === "function" ? "利用可能" : "利用不可"],
+    ["ネイティブHLS（video.canPlayType）", () => {
+      const v = document.createElement("video");
+      const a = v.canPlayType("application/vnd.apple.mpegurl");
+      const b = v.canPlayType("application/x-mpegURL");
+      return `application/vnd.apple.mpegurl=${a || "空"} / application/x-mpegURL=${b || "空"}`;
+    }],
+    ["Web Worker", () => typeof window.Worker === "function" ? "利用可能" : "利用不可"],
+    ["WebSocket", () => typeof window.WebSocket === "function" ? "利用可能" : "利用不可"],
+    ["Fetch API", () => typeof window.fetch === "function" ? "利用可能" : "利用不可"],
+    ["Service Worker", () => "serviceWorker" in navigator ? "APIあり（登録可能性を示すだけ）" : "APIなし"],
+    ["ホーム画面Webアプリ表示", () => window.navigator.standalone === true ? "ホーム画面から起動中" : matchMedia("(display-mode: standalone)").matches ? "standalone表示" : "通常ブラウザ表示"],
+    ["ページURL", () => location.href],
+    ["診断時刻", () => new Date().toLocaleString()]
+  ];
+  const output = [];
+  const root = document.getElementById("results");
+  root.innerHTML = "";
+  for (const [name, fn] of checks) {
+    let value = "確認失敗";
+    try { value = String(fn()); } catch (e) { value = `エラー: ${e.message}`; }
+    output.push(`${name}: ${value}`);
+    const row = document.createElement("div");
+    row.className = "row";
+    const n = document.createElement("div"); n.className = "name"; n.textContent = name;
+    const v = document.createElement("div"); v.className = "value"; v.textContent = value;
+    if (/利用可能|検出|standalone表示|ホーム画面から起動中/.test(value)) v.classList.add("ok");
+    if (/利用不可|APIなし|未検出/.test(value)) v.classList.add("warn");
+    row.append(n,v); root.append(row);
+  }
+  window.__TCP_DIAGNOSTIC_TEXT__ = output.join("\n");
+  document.getElementById("copy").addEventListener("click", async () => {
+    const status = document.getElementById("copyStatus");
+    try {
+      await navigator.clipboard.writeText(window.__TCP_DIAGNOSTIC_TEXT__);
+      status.textContent = "コピーしました。この結果をチャットに貼り付けてください。";
+    } catch (e) {
+      status.textContent = "自動コピーできませんでした。表示された結果を手動でコピーしてください。";
+    }
+  });
+})();
+</script>
+</body>
+</html>
