@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>Twitch Official Player SDK Diagnostic</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#111318;color:#f4f4f5}
+*{box-sizing:border-box}body{margin:0;padding:16px 14px 40px;max-width:900px;margin-inline:auto}
+h1{font-size:21px;margin:4px 0 8px}h2{font-size:16px;margin:0 0 10px}
+p,.hint{color:#b8bbc4;font-size:13px;line-height:1.55}
+.panel{background:#1b1e26;border:1px solid #303541;border-radius:12px;padding:13px;margin:12px 0}
+label{display:block;font-size:13px;color:#c8cad1;margin:8px 0 5px}
+input,select,button{font:inherit;border-radius:9px;border:1px solid #414754;padding:10px;background:#10131a;color:#fff;min-height:42px}
+input{width:100%}button{background:#343b4b;cursor:pointer}button.primary{background:#9147ff;border-color:#9147ff}
+button:disabled{opacity:.4;cursor:not-allowed}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+#playerWrap{width:100%;overflow-x:auto;background:#000;border-radius:10px;min-height:225px}
+#player{width:100%;min-width:400px;min-height:225px}
+.status{font-size:12px;color:#aeb5c4;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto;background:#0b0d12;border-radius:8px;padding:10px;font-size:11px;line-height:1.5}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid button{width:100%}
+#qualitySelect{width:100%}
+@media(min-width:650px){body{padding:24px}.grid{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<h1>Twitch 公式プレイヤー SDK 診断</h1>
+<p>既存アプリとは独立した検証ページです。ライブ/VODの読み込み、操作API、画質、イベント、再生統計を確認します。</p>
+
+<section class="panel">
+<h2>1. 読み込む配信</h2>
+<label for="kind">種類</label>
+<select id="kind"><option value="channel">ライブ配信（チャンネル名）</option><option value="video">VOD（動画ID）</option></select>
+<label for="target">チャンネル名 / VOD ID</label>
+<input id="target" value="twitchdev" placeholder="例: twitchdev または 123456789">
+<p class="hint">VOD IDは数字だけでも入力できます。ページ側で v を補います。</p>
+<div class="row">
+<button class="primary" id="loadBtn">プレイヤーを読み込む</button>
+<button id="clearBtn">ログを消去</button>
+</div>
+<div class="status" id="loadStatus">未読み込み</div>
+</section>
+
+<section class="panel">
+<h2>2. プレイヤー</h2>
+<div id="playerWrap"><div id="player"></div></div>
+<p class="hint">Twitch公式埋め込みの最低サイズ要件は幅400px・高さ300pxです。画面幅が狭い場合は横スクロールが発生します。</p>
+</section>
+
+<section class="panel">
+<h2>3. 操作API</h2>
+<div class="grid">
+<button data-call="play">play()</button>
+<button data-call="pause">pause()</button>
+<button data-call="getCurrentTime">getCurrentTime()</button>
+<button data-call="getDuration">getDuration()</button>
+<button data-call="getChannel">getChannel()</button>
+<button data-call="getVideo">getVideo()</button>
+<button data-call="getQuality">getQuality()</button>
+<button data-call="getQualities">getQualities()</button>
+<button data-call="getPlaybackStats">getPlaybackStats()</button>
+<button data-call="isPaused">isPaused()</button>
+<button data-call="getEnded">getEnded()</button>
+</div>
+<label for="seekSeconds">VODシーク位置（秒）</label>
+<div class="row"><input id="seekSeconds" type="number" min="0" step="1" value="60"><button id="seekBtn">seek(秒)</button></div>
+<label for="qualitySelect">画質（getQualitiesの結果）</label>
+<div class="row"><select id="qualitySelect"><option value="">画質一覧を取得してください</option></select><button id="setQualityBtn">setQuality()</button></div>
+</section>
+
+<section class="panel">
+<h2>4. イベント・診断ログ</h2>
+<div class="row">
+<button id="statsBtn">統計を定期取得（ON/OFF）</button>
+<button id="snapshotBtn">状態をまとめて取得</button>
+</div>
+<pre id="log" aria-live="polite">診断ログ待機中…</pre>
+</section>
+
+<section class="panel">
+<h2>5. このページの環境</h2>
+<pre id="env"></pre>
+</section>
+
+<script src="https://player.twitch.tv/js/embed/v1.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let player = null;
+  let ready = false;
+  let statsTimer = null;
+  const logEl = $("log");
+  const events = ["READY","PLAY","PLAYING","PAUSE","ENDED","SEEK","ONLINE","OFFLINE","PLAYBACK_BLOCKED","CAPTIONS"];
+
+  function log(label, value) {
+    const time = new Date().toLocaleTimeString("ja-JP");
+    let detail = "";
+    if (value !== undefined) {
+      try { detail = typeof value === "string" ? value : JSON.stringify(value, null, 2); }
+      catch (_) { detail = String(value); }
+    }
+    logEl.textContent = `[${time}] ${label}${detail ? "\n" + detail : ""}\n\n` + logEl.textContent;
+  }
+  function status(s) { $("loadStatus").textContent = s; }
+  function getKindAndTarget() {
+    const kind = $("kind").value;
+    let target = $("target").value.trim();
+    if (kind === "video") target = target.replace(/^v/i, "");
+    return {kind, target};
+  }
+  function callApi(name, ...args) {
+    if (!player || !ready) { log("未実行", "プレイヤーがREADYではありません"); return; }
+    try {
+      const result = player[name](...args);
+      log(name + "()", result);
+      if (name === "getQualities" && Array.isArray(result)) {
+        const sel = $("qualitySelect");
+        sel.innerHTML = "";
+        result.forEach(q => {
+          const opt = document.createElement("option");
+          opt.value = q; opt.textContent = q; sel.appendChild(opt);
+        });
+        if (!result.length) sel.add(new Option("画質情報なし", ""));
+      }
+    } catch (e) {
+      log(name + "() ERROR", {name:e.name, message:e.message});
+    }
+  }
+  function snapshot() {
+    ["isPaused","getEnded","getQuality","getQualities","getPlaybackStats"].forEach(name => callApi(name));
+    if ($("kind").value === "video") {
+      ["getCurrentTime","getDuration","getVideo"].forEach(name => callApi(name));
+    } else {
+      callApi("getChannel");
+    }
+  }
+  function loadPlayer() {
+    const {kind, target} = getKindAndTarget();
+    if (!target) { status("入力してください"); return; }
+    if (!window.Twitch || !window.Twitch.Player) {
+      status("SDKを読み込めません。通信・コンテンツブロッカーを確認してください。");
+      log("SDK ERROR", "window.Twitch.Player がありません");
+      return;
+    }
+    ready = false;
+    if (player) {
+      try { player.pause(); } catch (_) {}
+      player = null;
+    }
+    $("player").innerHTML = "";
+    status("初期化中…");
+    const opts = {
+      width: 400,
+      height: 300,
+      parent: [location.hostname],
+      autoplay: false,
+      muted: true
+    };
+    if (kind === "channel") opts.channel = target;
+    else opts.video = "v" + target;
+
+    log("PLAYER INIT", opts);
+    try {
+      player = new Twitch.Player("player", opts);
+      events.forEach(ev => {
+        const eventName = Twitch.Player[ev] || ("Twitch.Player." + ev);
+        player.addEventListener(eventName, payload => {
+          log("EVENT " + eventName, payload);
+          if (ev === "READY") {
+            ready = true;
+            status("READY：API操作可能");
+            snapshot();
+          }
+        });
+      });
+      status("プレイヤー生成済み。READYイベント待ち…");
+    } catch (e) {
+      status("初期化エラー: " + e.message);
+      log("INIT ERROR", {name:e.name,message:e.message});
+    }
+  }
+
+  $("loadBtn").addEventListener("click", loadPlayer);
+  $("clearBtn").addEventListener("click", () => { logEl.textContent = "ログを消去しました。\n"; });
+  document.querySelectorAll("[data-call]").forEach(btn => {
+    btn.addEventListener("click", () => callApi(btn.dataset.call));
+  });
+  $("seekBtn").addEventListener("click", () => {
+    const seconds = Number($("seekSeconds").value);
+    if (!Number.isFinite(seconds) || seconds < 0) { log("seek ERROR", "0以上の秒数を入力してください"); return; }
+    callApi("seek", seconds);
+  });
+  $("setQualityBtn").addEventListener("click", () => {
+    const q = $("qualitySelect").value;
+    if (!q) { log("setQuality SKIP", "先に画質一覧を取得してください"); return; }
+    callApi("setQuality", q);
+  });
+  $("snapshotBtn").addEventListener("click", snapshot);
+  $("statsBtn").addEventListener("click", () => {
+    if (statsTimer) {
+      clearInterval(statsTimer); statsTimer = null;
+      $("statsBtn").textContent = "統計を定期取得（ON/OFF）";
+      log("STATS POLLING", "停止");
+    } else {
+      if (!ready) { log("STATS POLLING", "READY後に開始してください"); return; }
+      statsTimer = setInterval(() => callApi("getPlaybackStats"), 3000);
+      $("statsBtn").textContent = "統計の定期取得を停止";
+      log("STATS POLLING", "3秒ごとに取得開始");
+    }
+  });
+
+  $("env").textContent = JSON.stringify({
+    url: location.href,
+    hostname: location.hostname,
+    userAgent: navigator.userAgent,
+    secureContext: window.isSecureContext,
+    sdkAvailable: !!(window.Twitch && window.Twitch.Player),
+    viewport: `${innerWidth}x${innerHeight}`,
+    timestamp: new Date().toISOString()
+  }, null, 2);
+  if (!(window.Twitch && window.Twitch.Player)) {
+    log("SDK WARNING", "SDKが未ロードです。ページ再読み込み後も同じなら通信制限等を確認してください。");
+  } else {
+    log("SDK", "ロード済み。配信を指定して読み込んでください。");
+  }
+})();
+</script>
+</body>
+</html>
