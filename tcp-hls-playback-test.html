@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>TCP HLS再生テスト</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#101014;color:#f5f5f7}
+body{margin:0;padding:20px 14px 40px;max-width:760px;margin-inline:auto}
+h1{font-size:22px;margin:8px 0}p{color:#b9b9c3;line-height:1.55}
+.card{background:#1b1b22;border:1px solid #34343e;border-radius:14px;padding:14px;margin:14px 0}
+video{width:100%;background:#000;aspect-ratio:16/9;border-radius:9px;display:block}
+button{background:#9147ff;color:white;border:0;border-radius:10px;padding:12px 16px;font-weight:700;font-size:15px;margin:5px 5px 5px 0}
+button.secondary{background:#393943}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid #33333c}
+.row:last-child{border:0}.v{max-width:65%;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.good{color:#5bd68b}.warn{color:#ffc45c}.bad{color:#ff7777}.small{font-size:12px}
+</style>
+</head>
+<body>
+<h1>TCP — HLS実再生テスト</h1>
+<p>公開デモ用HLS動画をHTML videoで再生し、iPhone SafariのHLS再生が実際に動くかを確認します。Twitchの動画・広告には接続しません。</p>
+<div class="card">
+  <video id="video" controls playsinline webkit-playsinline preload="metadata"></video>
+  <div>
+    <button id="load">テスト動画を読み込む</button>
+    <button id="play" class="secondary">再生</button>
+    <button id="pause" class="secondary">一時停止</button>
+  </div>
+  <p id="status" aria-live="polite">未開始</p>
+</div>
+<div class="card" id="details"></div>
+<div class="card">
+  <button id="copy">結果をコピー</button>
+  <p id="copyStatus" class="small"></p>
+  <p class="small">注意：このテストで分かるのは、公開HLSデモ動画をこの端末で再生できるかどうかです。Twitchの認証・配信形式・広告の有無や除去可能性を証明するものではありません。</p>
+</div>
+<script>
+(() => {
+  const url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
+  const video = document.getElementById("video");
+  const status = document.getElementById("status");
+  const details = document.getElementById("details");
+  const log = [];
+  const state = {
+    loaded:false, canplay:false, playing:false, error:"",
+    currentTime:0, duration:"", networkState:"", readyState:""
+  };
+  const write = (message, cls="") => {
+    status.textContent = message;
+    status.className = cls;
+    log.push(`${new Date().toLocaleTimeString()} ${message}`);
+    render();
+  };
+  function render(){
+    const rows = [
+      ["HLS URL", url],
+      ["MediaSource", typeof MediaSource],
+      ["ManagedMediaSource", typeof ManagedMediaSource],
+      ["canPlayType", video.canPlayType("application/vnd.apple.mpegurl")],
+      ["読み込み", state.loaded ? "開始" : "未開始"],
+      ["canplay", state.canplay ? "発生" : "未発生"],
+      ["playing", state.playing ? "発生" : "未発生"],
+      ["currentTime", `${video.currentTime.toFixed(1)} 秒`],
+      ["duration", Number.isFinite(video.duration) ? `${video.duration.toFixed(1)} 秒` : "ライブ/不明"],
+      ["networkState", video.networkState],
+      ["readyState", video.readyState],
+      ["エラー", state.error || "なし"]
+    ];
+    details.innerHTML = "";
+    rows.forEach(([k,v])=>{
+      const r=document.createElement("div");r.className="row";
+      const a=document.createElement("strong");a.textContent=k;
+      const b=document.createElement("span");b.className="v";b.textContent=v;
+      r.append(a,b);details.append(r);
+    });
+  }
+  document.getElementById("load").onclick = () => {
+    state.loaded=true; state.error=""; state.canplay=false; state.playing=false;
+    video.pause(); video.removeAttribute("src"); video.load();
+    video.src=url;
+    video.load();
+    write("動画を読み込み中…");
+  };
+  document.getElementById("play").onclick = async () => {
+    try { await video.play(); write("再生要求を実行しました"); }
+    catch(e) { state.error=`${e.name}: ${e.message}`; write("再生できませんでした", "bad"); }
+  };
+  document.getElementById("pause").onclick = () => { video.pause(); write("一時停止しました"); };
+  ["loadedmetadata","loadeddata","canplay","playing","pause","waiting","stalled","ended","error","timeupdate"].forEach(name=>{
+    video.addEventListener(name,()=>{
+      if(name==="canplay")state.canplay=true;
+      if(name==="playing")state.playing=true;
+      if(name==="pause")state.playing=false;
+      if(name==="error")state.error=video.error ? `MediaError code ${video.error.code}` : "不明なメディアエラー";
+      state.currentTime=video.currentTime;
+      state.duration=video.duration;
+      state.networkState=video.networkState;
+      state.readyState=video.readyState;
+      if(name!=="timeupdate")write(`動画イベント: ${name}`, name==="error"?"bad":"");
+      else render();
+    });
+  });
+  document.getElementById("copy").onclick=async()=>{
+    const textOut=[
+      `User Agent: ${navigator.userAgent}`,
+      `ManagedMediaSource: ${typeof ManagedMediaSource}`,
+      `MediaSource: ${typeof MediaSource}`,
+      `canPlayType: ${video.canPlayType("application/vnd.apple.mpegurl")}`,
+      `読み込み: ${state.loaded}`,
+      `canplay: ${state.canplay}`,
+      `playing: ${state.playing}`,
+      `currentTime: ${video.currentTime}`,
+      `duration: ${video.duration}`,
+      `networkState: ${video.networkState}`,
+      `readyState: ${video.readyState}`,
+      `error: ${state.error || "なし"}`,
+      "イベント履歴:",...log.slice(-30)
+    ].join("\n");
+    try{await navigator.clipboard.writeText(textOut);document.getElementById("copyStatus").textContent="コピーしました。結果をチャットに貼ってください。";}
+    catch(e){document.getElementById("copyStatus").textContent="コピーできませんでした。画面の状態を教えてください。";}
+  };
+  render();
+})();
+</script>
+</body>
+</html>
