@@ -1808,3 +1808,27 @@ button {
   flex-basis: 44px;
   height: 24px;
 }
+
+
+/* v9.7.32: スキップボタンを黒縁の上寄りに配置し、HUDと同じタイミングでフェード */
+#vod-skip-bar.is-fs {
+  opacity: 1;
+  transition: opacity 0.22s ease;
+}
+#vod-skip-bar.is-fs.is-controls-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+#vod-skip-bar.is-fs.is-pseudo {
+  bottom: 34px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transform: none;
+}
+#vod-skip-bar.is-fs.is-pseudo button {
+  width: 44px;
+  min-width: 44px;
+  flex-basis: 44px;
+  height: 24px;
+}
+
+#vod-skip-bar.is-fs.is-controls-hidden button { pointer-events: none; }
