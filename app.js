@@ -853,11 +853,9 @@ function syncAddonVisibility() {
 function hideOverlayControls() {
   if (!isLandscape) return; clearTimeout(addonAutoHideTimer); closeFollowingSwitcher();
   controlsVisible = false; nativeAddonBar.classList.add("is-hidden"); hudFullscreenBtn.classList.add("is-hidden");
-  if (typeof skipBar !== "undefined" && skipBar) skipBar.classList.add("is-hidden");
 }
 function showOverlayControls(autoHide = true) {
   controlsVisible = true; hudFullscreenBtn.classList.remove("is-hidden");
-  if (typeof skipBar !== "undefined" && skipBar) skipBar.classList.remove("is-hidden");
   if (isLandscape) { nativeAddonBar.hidden = false; nativeAddonBar.classList.remove("is-hidden"); } else { nativeAddonBar.hidden = true; closeFollowingSwitcher(); }
   clearTimeout(addonAutoHideTimer);
   if (autoHide && isLandscape && !switcherOpen && settingsModal.hidden) {
@@ -2882,8 +2880,9 @@ function syncSkipBar() {
   if (isLandscape) { if (skipBar.parentElement !== document.body) document.body.appendChild(skipBar); }
   else if (skipBar.nextElementSibling !== chatWrap) chatWrap.before(skipBar);
   skipBar.classList.toggle("is-fs", isLandscape);
-  skipBar.classList.toggle("is-hidden", isLandscape && !controlsVisible);
-  skipBar.hidden = !show;
+  // 疑似横画面では黒帯タップで独自コントロールを表示している間だけ出す
+  skipBar.classList.toggle("is-pseudo", isLandscape && !window.matchMedia("(orientation: landscape)").matches);
+  skipBar.hidden = !show || (isLandscape && !controlsVisible);
   skipBar.children[0].textContent = `−${vodOpts.skip}秒`;
   skipBar.children[1].textContent = `+${vodOpts.skip}秒`;
 }
@@ -2911,25 +2910,12 @@ vodSettings.addEventListener("click", (e) => {
   updateVodOpts({ [key]: Math.min(max, Math.max(min, vodOpts[key] + step)) });
 });
 
-// ホームの再読み込み（軽量リロード + 3秒クールダウン）
+// ホームの再読み込み: 連続操作防止のクールタイムは0.5秒
 const homeReloadBtn = document.getElementById("home-reload-btn");
-function holdReload(ms) {
-  if (!homeReloadBtn) return;
-  homeReloadBtn.disabled = true;
-  setTimeout(() => { homeReloadBtn.disabled = false; }, ms);
-}
-if (homeReloadBtn) {
-  let lastReload = 0;
-  try { lastReload = Number(sessionStorage.getItem("tcp_reload_at")) || 0; } catch {}
-  if (Date.now() - lastReload < 3000) holdReload(3000 - (Date.now() - lastReload));
-  homeReloadBtn.addEventListener("click", async () => {
-    holdReload(3000);
-    try { sessionStorage.setItem("tcp_reload_at", String(Date.now())); } catch {}
-    try {
-      await renderHomeData();
-      if (!viewBrowse.hidden) await renderBrowseData();
-    } catch {
-      window.location.reload();
-    }
-  });
-}
+function holdReload(ms) { homeReloadBtn.disabled = true; setTimeout(() => { homeReloadBtn.disabled = false; }, ms); }
+let lastReload = 0; try { lastReload = Number(sessionStorage.getItem("tcp_reload_at")) || 0; } catch {}
+if (Date.now() - lastReload < 500) holdReload(500 - (Date.now() - lastReload));
+homeReloadBtn.addEventListener("click", () => {
+  holdReload(500); try { sessionStorage.setItem("tcp_reload_at", String(Date.now())); } catch {}
+  window.location.reload();
+});
