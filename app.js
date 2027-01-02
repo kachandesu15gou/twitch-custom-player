@@ -5,7 +5,7 @@ const TOKEN_STORAGE_KEY = "tcp_twitch_access_token_v1";
 const FAV_STORAGE_KEY = "tcp_favorite_channels_v1";
 
 const TWITCH_CLIENT_ID = "u1w57idqri3j2q88bdkgo0tp4qwsg6";
-const APP_VERSION = "v9.7.29";
+const APP_VERSION = "v9.7.28";
 
 const REDIRECT_URI = window.location.origin + window.location.pathname;
 const OAUTH_SCOPES = "user:read:follows";
@@ -26,7 +26,6 @@ const bottomNav = document.getElementById("bottom-nav");
 const navHomeBtn = document.getElementById("nav-home-btn");
 const navBrowseBtn = document.getElementById("nav-browse-btn");
 
-const homeRefreshBtn = document.getElementById("home-refresh-btn");
 const loginBtn = document.getElementById("login-btn");
 const logoutBtn = document.getElementById("logout-btn");
 const loginPromptBtn = document.getElementById("login-prompt-btn");
@@ -181,9 +180,7 @@ const statInputs = {
   channel: document.getElementById("stat-channel"),
   danmaku: document.getElementById("stat-danmaku"),
   irc: document.getElementById("stat-irc"),
-  clock: document.getElementById("stat-clock"),
-  dataEst: document.getElementById("stat-data-est"),
-  dataApp: document.getElementById("stat-data-app")
+  clock: document.getElementById("stat-clock")
 };
 
 const valStatFontSize = document.getElementById("val-stat-font-size");
@@ -277,8 +274,7 @@ const defaultStatsSettings = {
   enabled: false, hideNa: true, align: "center", vpos: "top", fontSize: 12,
   bgOpacity: 62, textOpacity: 100, fontFamily: "system", border: true, blur: true,
   wrap: false, channel: true, quality: true, danmaku: false, irc: true, clock: true,
-  fps: false, latency: false, buffer: false, skipped: false, bitrate: false, resolution: false,
-  dataEst: false, dataApp: false
+  fps: false, latency: false, buffer: false, skipped: false, bitrate: false, resolution: false
 };
 
 function safeStorageGet(k) { try { return window.localStorage.getItem(k); } catch { return null; } }
@@ -695,6 +691,7 @@ function openVideoInPlayer(video, meta = {}) {
   const vid = normalizeVideoId(video?.id || video?.url);
   if (!vid) return;
   const ch = normalizeChannel(meta.channelLogin || video?.user_login || video?.user_name || activeChannelLogin || currentChannel);
+  if (ch !== currentChannel) { currentRoomId = ""; thirdPartyLoadedRoomId = ""; thirdPartyEmotes = new Map(); }
   playbackMode = "vod";
   vodPlaybackPaused = null;
   vodClockLastApiSec = -1;
@@ -765,9 +762,7 @@ function saveStatsSettings() {
     channel: statInputs.channel.checked, quality: statInputs.quality.checked, danmaku: statInputs.danmaku.checked,
     irc: statInputs.irc.checked, clock: statInputs.clock.checked, fps: statInputs.fps.checked,
     latency: statInputs.latency.checked, buffer: statInputs.buffer.checked, skipped: statInputs.skipped.checked,
-    bitrate: statInputs.bitrate.checked, resolution: statInputs.resolution.checked,
-    dataEst: statInputs.dataEst ? statInputs.dataEst.checked : false,
-    dataApp: statInputs.dataApp ? statInputs.dataApp.checked : false
+    bitrate: statInputs.bitrate.checked, resolution: statInputs.resolution.checked
   };
   safeStorageSet(STATS_STORAGE_KEY, JSON.stringify(statsSettings)); syncStatsUI(); applyStatsStyle(); updateStatsOverlay();
 }
@@ -794,7 +789,7 @@ function syncStatsUI() {
   statInputs.fontSize.value = statsSettings.fontSize ?? 12; statInputs.bgOpacity.value = statsSettings.bgOpacity ?? 62;
   statInputs.textOpacity.value = statsSettings.textOpacity ?? 100; statInputs.fontFamily.value = statsSettings.fontFamily || "system";
   statInputs.border.checked = statsSettings.border !== false; statInputs.blur.checked = statsSettings.blur !== false; statInputs.wrap.checked = Boolean(statsSettings.wrap);
-  ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution","dataEst","dataApp"].forEach((k) => { if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]); });
+  ["channel","quality","danmaku","irc","clock","fps","latency","buffer","skipped","bitrate","resolution"].forEach((k) => { if (statInputs[k]) statInputs[k].checked = Boolean(statsSettings[k]); });
   valStatFontSize.textContent = statsSettings.fontSize ?? 12; valStatBgOpacity.textContent = statsSettings.bgOpacity ?? 62; valStatTextOpacity.textContent = statsSettings.textOpacity ?? 100;
   summaryStats.textContent = statsSettings.enabled ? "ON" : "OFF"; applyStatsStyle(); statsOverlay.hidden = !statsSettings.enabled;
   if (typeof syncCustomSelectLabels === "function") syncCustomSelectLabels();
@@ -816,65 +811,6 @@ function setStatus(text) { if (statusMsg) statusMsg.textContent = text; }
 function normalizeChannel(raw) {
   return String(raw || "").trim().toLowerCase().replace(/^https?:\/\/(www\.)?twitch\.tv\//, "").replace(/[/?#].*$/, "");
 }
-
-// ===== データ使用量計測（推定） =====
-let estimatedStreamBytes = 0;
-let lastEstTickAt = 0;
-let isRefreshingHome = false;
-
-function resetEstimatedStreamBytes() {
-  estimatedStreamBytes = 0;
-  lastEstTickAt = 0;
-}
-
-function estimateCurrentStreamBps(stats, quality) {
-  const rate = Number(stats?.playbackRate);
-  if (Number.isFinite(rate) && rate > 10000) return rate;
-  const q = String(quality || "").toLowerCase();
-  if (q.includes("1080")) return 5_500_000;
-  if (q.includes("720")) return 2_800_000;
-  if (q.includes("480")) return 1_200_000;
-  if (q.includes("360")) return 700_000;
-  return 2_200_000;
-}
-
-function getAppResourceBytes() {
-  try {
-    return performance.getEntriesByType("resource").reduce((sum, e) => {
-      const bytes = e.transferSize || e.encodedBodySize || 0;
-      return sum + (Number.isFinite(bytes) ? bytes : 0);
-    }, 0);
-  } catch {
-    return 0;
-  }
-}
-
-function formatDataBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0.0MB";
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `${(mb / 1024).toFixed(2)}GB` : `${mb.toFixed(1)}MB`;
-}
-
-async function refreshHomeScreen() {
-  if (isRefreshingHome) return;
-  isRefreshingHome = true;
-  if (homeRefreshBtn) {
-    homeRefreshBtn.disabled = true;
-    homeRefreshBtn.textContent = "…";
-  }
-  try {
-    followingLiveCache = [];
-    currentUser = null;
-    await renderHomeData();
-  } finally {
-    isRefreshingHome = false;
-    if (homeRefreshBtn) {
-      homeRefreshBtn.disabled = false;
-      homeRefreshBtn.textContent = "↻";
-    }
-  }
-}
-
 function updateStatsOverlay() {
   if (!statsSettings.enabled) { statsOverlay.hidden = true; return; }
   let stats = {}, quality = "auto";
@@ -897,24 +833,6 @@ function updateStatsOverlay() {
   if (statsSettings.skipped) { const s = Number(stats.skippedFrames); push(true, Number.isFinite(s) && s >= 0 ? `drop:${Math.round(s)}` : "--"); }
   if (statsSettings.bitrate) { const br = Number(stats.playbackRate); push(true, Number.isFinite(br) && br > 0 ? `${Math.round(br)}bps` : "--"); }
   if (statsSettings.resolution) { const r = typeof stats.videoResolution === "string" && stats.videoResolution.includes("x") ? stats.videoResolution : "--"; push(true, r); }
-  const nowEst = performance.now();
-  let isPausedNow = false;
-  if (playbackMode === "vod" && typeof vodPlaybackPaused === "boolean") {
-    isPausedNow = vodPlaybackPaused;
-  } else if (twitchPlayer && playerReady) {
-    try { isPausedNow = !!twitchPlayer.isPaused?.(); } catch {}
-  }
-  if (twitchPlayer && playerReady && !isPausedNow && !viewPlayer.hidden) {
-    if (lastEstTickAt > 0) {
-      const dtSec = Math.min(5, Math.max(0, (nowEst - lastEstTickAt) / 1000));
-      estimatedStreamBytes += (estimateCurrentStreamBps(stats, quality) / 8) * dtSec;
-    }
-    lastEstTickAt = nowEst;
-  } else {
-    lastEstTickAt = 0;
-  }
-  if (statsSettings.dataEst) { push(true, `推定:${formatDataBytes(estimatedStreamBytes)}`); }
-  if (statsSettings.dataApp) { push(true, `通信:${formatDataBytes(getAppResourceBytes())}`); }
   if (!items.length) { statsOverlay.hidden = true; return; }
   statsOverlay.textContent = items.join("  |  "); statsOverlay.hidden = false;
 }
@@ -1109,7 +1027,7 @@ function createTwitchPlayerInstance(channel) {
 function createTwitchVideoPlayerInstance(videoId, resumeSec = 0) {
   destroyTwitchPlayerInstance();
   const mySeq = channelLoadSeq;
-  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
+  const instance = new window.Twitch.Player("twitch-player", { width: "100%", height: "100%", video: String(videoId), ...(resumeSec > 0 && { time: twitchTime(resumeSec) }), parent: [PARENT_DOMAIN], autoplay: true, muted: false });
   twitchPlayer = instance;
   instance.addEventListener(window.Twitch.Player.READY, () => {
     if (twitchPlayer !== instance || mySeq !== channelLoadSeq || playbackMode !== "vod" || currentVideoId !== String(videoId)) return;
@@ -1162,7 +1080,6 @@ async function loadVideo(rawVideoId, channelLogin = "", title = "", resumeSec = 
   disconnectIRC();
   stopVodReplayLoop();
   clearAllDanmaku();
-  resetEstimatedStreamBytes();
   activeChatChannel = "";
   chatFrame.hidden = true;
   chatFrame.src = "about:blank";
@@ -1212,7 +1129,6 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   if (channel !== currentChannel) {
     currentRoomId = ""; thirdPartyLoadedRoomId = ""; thirdPartyEmotes = new Map();
     lastValidFps = null; lastValidLatency = null; pendingChannel = "";
-    resetEstimatedStreamBytes();
     if (settings.clearOnSwitch !== false) clearAllDanmaku();
   }
   currentChannel = channel; input.value = channel; syncFavoriteButton();
@@ -1228,7 +1144,7 @@ async function loadChannel(rawChannel, { forceReload = false } = {}) {
   const sdkOk = await waitForTwitchSdk(6000);
   if (seq !== channelLoadSeq) return;
   if (!sdkOk) { setStatus("Twitch SDKの読み込みに失敗"); return; }
-  if (wasVod) {
+  if (wasVod || forceReload) {
     destroyTwitchPlayerInstance();
   }
   if (twitchPlayer && playerReady && typeof twitchPlayer.setChannel === "function") {
@@ -1598,23 +1514,17 @@ function exitLandscape() {
 window.addEventListener("orientationchange", syncOrientationMode);
 window.addEventListener("resize", () => { syncOrientationMode(); recalcDanmakuMetrics(); });
 
-function findBestVideoForPip() {
-  const c = [...(playerBox ? playerBox.querySelectorAll("video") : [])];
-  for (const f of (playerBox ? Array.from(playerBox.querySelectorAll("iframe")) : [])) { try { if (f.contentDocument) c.push(...f.contentDocument.querySelectorAll("video")); } catch {} }
-  return c.find((v) => typeof v.requestPictureInPicture === "function") || null;
+function twitchTime(sec) { const n = Math.max(0, Math.floor(sec)); return `${Math.floor(n / 3600)}h${Math.floor(n / 60) % 60}m${n % 60}s`; }
+function openInTwitchApp() {
+  let url = "";
+  if (playbackMode === "vod" && currentVideoId) {
+    let sec = 0; try { sec = Number(twitchPlayer?.getCurrentTime?.()) || 0; } catch {}
+    url = `https://www.twitch.tv/videos/${currentVideoId}?t=${twitchTime(sec)}`;
+  } else if (currentChannel) url = `twitch://stream/${currentChannel}`;
+  if (!url) return;
+  try { twitchPlayer?.pause?.(); } catch {}
+  if (url.startsWith("twitch:")) window.location.href = url; else window.open(url, "_blank", "noopener");
 }
-function syncPipButtonState() { if (hudPipBtn) hudPipBtn.classList.toggle("is-pip-active", Boolean(document.pictureInPictureElement)); }
-async function togglePictureInPicture() {
-  try {
-    if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
-    const v = findBestVideoForPip();
-    if (v && !v.disablePictureInPicture) { await v.requestPictureInPicture(); return; }
-    setStatus("iOS Safari / 埋め込み制限により外部ボタンからは直接PiPを開けません");
-    if (!isLandscape) enterLandscape();
-  } catch { setStatus("この環境では外部ボタンからPiPを起動できません"); } finally { syncPipButtonState(); }
-}
-document.addEventListener("enterpictureinpicture", syncPipButtonState);
-document.addEventListener("leavepictureinpicture", syncPipButtonState);
 
 function isEditableTarget(t) { return Boolean(t && t.closest("input, textarea, select")); }
 document.addEventListener("contextmenu", (e) => { if (!isEditableTarget(e.target)) e.preventDefault(); });
@@ -1637,7 +1547,7 @@ if (hudSwitchBtn) hudSwitchBtn.addEventListener("click", (e) => { e.preventDefau
 if (followingSwitcherPopover) followingSwitcherPopover.addEventListener("click", (e) => { e.stopPropagation(); });
 if (switcherRefreshBtn) switcherRefreshBtn.addEventListener("click", (e) => { e.stopPropagation(); renderFollowingSwitcher({ force: true }); });
 if (switcherCloseBtn) switcherCloseBtn.addEventListener("click", (e) => { e.stopPropagation(); closeFollowingSwitcher(); showOverlayControls(true); });
-if (hudPipBtn) { hudPipBtn.classList.add("is-pip-btn"); hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePictureInPicture(); showOverlayControls(true); }); }
+if (hudPipBtn) { hudPipBtn.addEventListener("click", (e) => { e.stopPropagation(); openInTwitchApp(); showOverlayControls(true); }); }
 hudDanmakuBtn.addEventListener("click", (e) => {
   e.stopPropagation(); settings.enabled = !settings.enabled; safeStorageSet(STORAGE_KEY, JSON.stringify(settings));
   syncSettingsUI(); updateStatsOverlay();
@@ -1682,7 +1592,6 @@ browseTabChannels.addEventListener("click", () => switchBrowseSubtab("channels")
 browseSearchForm.addEventListener("submit", (e) => { e.preventDefault(); performBrowseSearch(browseSearchInput.value); });
 browseSearchInput.addEventListener("input", () => { browseSearchClear.hidden = !browseSearchInput.value; });
 browseSearchClear.addEventListener("click", () => { browseSearchInput.value = ""; browseSearchClear.hidden = true; browseSearchResultsWrap.hidden = true; });
-if (homeRefreshBtn) homeRefreshBtn.addEventListener("click", refreshHomeScreen);
 loginBtn.addEventListener("click", startTwitchLogin);
 loginPromptBtn.addEventListener("click", startTwitchLogin);
 logoutBtn.addEventListener("click", logoutTwitch);
@@ -2919,3 +2828,5 @@ window.__TCP_DEBUG__ = {
     sampleNormalized: vodComments.slice(-3)
   })
 };
+
+document.getElementById("home-reload-btn")?.addEventListener("click", () => window.location.reload());
